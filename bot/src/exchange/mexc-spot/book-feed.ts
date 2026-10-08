@@ -126,6 +126,8 @@ export interface FeedSlotStatus {
 export interface FeedStatus {
   available: boolean
   unavailableReason: string | null
+  /** Sync state of the CURRENT slot (mirrors slots[current].state); null when there is no current slot. */
+  sync: SlotState | null
   connState: ConnState
   currentConnId: number | null
   standbyConnId: number | null
@@ -230,6 +232,16 @@ export class MexcBookFeed {
     this.currentConnId = this.standbyConnId = null
   }
 
+  /**
+   * Fires after each diff applied to the CURRENT book, with its top `topN` levels.
+   *
+   * Suppression window: onUpdate does not fire between applySnapshot success and the first diff
+   * application. During this window, getTopN may return valid data, but no onUpdate callback
+   * fires (there is no exchange timestamp to report yet). Consumers that need to be notified of
+   * the very first post-sync state should use onAvailability(true) or getTopN() directly.
+   * A gap in onUpdate calls is therefore NOT a staleness signal; staleness is reported only via
+   * onAvailability(false, reason).
+   */
   onUpdate(cb: (top: TopOfBook, meta: UpdateMeta) => void): Unsubscribe {
     this.updateListeners.add(cb)
     return () => this.updateListeners.delete(cb)
@@ -256,6 +268,7 @@ export class MexcBookFeed {
     return {
       available: this.available,
       unavailableReason: this.available ? null : this.unavailableReason,
+      sync: this.currentSlot()?.state ?? null,
       connState: this.ws.connState,
       currentConnId: this.currentConnId,
       standbyConnId: this.standbyConnId,

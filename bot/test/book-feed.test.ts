@@ -126,20 +126,23 @@ describe('MexcBookFeed — startup', () => {
     await h.feed.start()
     await flush()
     const sock = h.sockets[0]!
-    expect(h.feed.getStatus()).toMatchObject({ available: false, currentConnId: 1, slots: [] })
+    expect(h.feed.getStatus()).toMatchObject({ available: false, currentConnId: 1, slots: [], sync: null })
 
     sock.serverBinary(depthFrame(100, 100))
     expect(h.slot(1)!.state).toBe('awaiting-first-diff')
+    expect(h.feed.getStatus().sync).toBe('awaiting-first-diff')
     expect(h.rest.calls).toHaveLength(0)
 
     sock.serverBinary(depthFrame(101, 101, [['2.5345', '200']]))
     expect(h.slot(1)!.state).toBe('fetching')
+    expect(h.feed.getStatus().sync).toBe('fetching')
     expect(h.rest.calls).toHaveLength(1)
     expect(h.feed.getTopN(5)).toBeNull()
 
     h.rest.last().resolve(snap(100))
     await flush()
     expect(h.slot(1)!.state).toBe('synced')
+    expect(h.feed.getStatus().sync).toBe('synced')
     expect(h.avail).toEqual([[true, 'order book synced']])
     const top = h.feed.getTopN(5)!
     expect(top.bids.map((l) => [l.price.toFixed(), l.qty.toFixed()])).toEqual([
@@ -150,6 +153,22 @@ describe('MexcBookFeed — startup', () => {
 
     sock.serverBinary(depthFrame(102, 102))
     expect(h.updates.at(-1)!.meta.version).toBe(102n)
+  })
+
+  it('onUpdate is suppressed between snapshot success and the first applied diff; getTopN is valid', async () => {
+    const h = setup()
+    await h.feed.start()
+    await flush()
+    const sock = h.sockets[0]!
+    sock.serverBinary(depthFrame(100, 100))
+    sock.serverBinary(depthFrame(101, 101))
+    h.rest.last().resolve(snap(101)) // covers both buffered diffs → nothing replayed
+    await flush()
+    expect(h.avail).toEqual([[true, 'order book synced']])
+    expect(h.feed.getTopN(1)).not.toBeNull()
+    expect(h.updates).toEqual([]) // suppression window
+    sock.serverBinary(depthFrame(102, 102))
+    expect(h.updates.map((u) => u.meta.version)).toEqual([102n])
   })
 
   it('a single push triggers the snapshot after 100 ms if no second push arrives', async () => {
@@ -200,6 +219,7 @@ describe('MexcBookFeed — gap and resync', () => {
     h.rest.last().reject(new Error('HTTP 503'))
     await flush()
     expect(h.slot(1)).toMatchObject({ state: 'backoff', consecutiveFailures: 1, lastError: 'HTTP 503' })
+    expect(h.feed.getStatus().sync).toBe('backoff')
     await vi.advanceTimersByTimeAsync(999)
     expect(h.rest.calls).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(1)
@@ -229,6 +249,7 @@ describe('MexcBookFeed — gap and resync', () => {
     h.rest.last().reject(new Error('e3'))
     await flush()
     expect(h.slot(1)!.state).toBe('unavailable')
+    expect(h.feed.getStatus().sync).toBe('unavailable')
     expect(h.avail.at(-1)![0]).toBe(false)
     expect(h.avail.at(-1)![1]).toMatch(/order book unavailable: 3 consecutive snapshot failures \(e3\)/)
 
@@ -274,7 +295,7 @@ describe('MexcBookFeed — reconnect', () => {
     h.sockets[0]!.drop()
     expect(h.avail.at(-1)![0]).toBe(false)
     expect(h.avail.at(-1)![1]).toMatch(/^connection closed: socket-closed/)
-    expect(h.feed.getStatus()).toMatchObject({ currentConnId: null, slots: [] })
+    expect(h.feed.getStatus()).toMatchObject({ currentConnId: null, slots: [], sync: null })
     expect(h.feed.getTopN(5)).toBeNull()
 
     await vi.advanceTimersByTimeAsync(1_000)
