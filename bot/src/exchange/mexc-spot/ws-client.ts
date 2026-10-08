@@ -26,6 +26,7 @@
  */
 import type { ConnState } from '@xrp/shared'
 import type { RawFrame, Unsubscribe } from '../types.js'
+import { backoffDelay } from '../../util/backoff.js'
 import { noopLogger, type Logger } from '../../util/logger.js'
 import { decodePush, type DecodedPush } from './proto/decode.js'
 
@@ -99,15 +100,7 @@ export function mexcSpotChannels(symbol: string, interval: '100ms' | '10ms'): st
   return [`spot@public.aggre.depth.v3.api.pb@${interval}@${symbol}`, `spot@public.aggre.deals.v3.api.pb@${interval}@${symbol}`]
 }
 
-/**
- * Backoff for the given attempt (0-based): base·2^attempt scaled by 1 ± jitter, THEN capped,
- * so maxMs is a hard ceiling (at the cap, jitter only ever shortens the delay).
- */
-export function backoffDelay(attempt: number, baseMs: number, maxMs: number, jitter: number, random: () => number): number {
-  const raw = baseMs * 2 ** attempt
-  const jittered = raw * (1 + (random() * 2 * jitter - jitter))
-  return Math.round(Math.min(jittered, maxMs))
-}
+export { backoffDelay }
 
 /* ---------------- Connection ---------------- */
 

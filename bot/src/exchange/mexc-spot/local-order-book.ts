@@ -305,10 +305,12 @@ export class LocalOrderBook {
   }
 
   /**
-   * Return to the freshly-constructed state: empty book, empty buffer, no version, counters and
-   * staleness rate-limit cleared. Listeners and options are kept. Used when a book instance is
-   * retired at rotation handoff and reused as the next standby (step 7b). Does not fire
-   * onResyncNeeded; the caller seeds it with a snapshot as at startup.
+   * TEST-ONLY. Production code never calls this: books are created per connId by the book feed
+   * and die with their connection (a reconnect or rotation gets a fresh LocalOrderBook), so no
+   * instance is ever reused. Kept so tests can reuse one instance across scenarios.
+   *
+   * Returns to the freshly-constructed state: empty book, empty buffer, no version, counters and
+   * staleness rate-limit cleared. Listeners and options are kept. Does not fire onResyncNeeded.
    */
   reset(): void {
     this.synced = false
