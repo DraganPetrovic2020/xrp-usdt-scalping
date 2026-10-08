@@ -10,7 +10,8 @@
     "test:watch": "vitest",
     "proto:gen": "pbjs -t static-module -w esm --force-number --no-delimited --no-service --no-typeurl -p src/exchange/mexc-spot/proto/upstream -o src/exchange/mexc-spot/proto/generated/mexc-push.js src/exchange/mexc-spot/proto/PushDataV3ApiWrapper.subset.proto && pbts -o src/exchange/mexc-spot/proto/generated/mexc-push.d.ts src/exchange/mexc-spot/proto/generated/mexc-push.js",
     "record": "tsx src/tools/record.ts",
-    "time-sync": "tsx src/tools/time-sync.ts"
+    "time-sync": "tsx src/tools/time-sync.ts",
+    "passive-fill-sim": "tsx tools/passive-fill-sim.ts"
   },
   "dependencies": {
     "@xrp/shared": "workspace:*",
