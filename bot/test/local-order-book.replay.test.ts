@@ -50,6 +50,17 @@ describe.each(sessions)('real recording %s', (session) => {
     const resyncs: ResyncInfo[] = []
     book.onResyncNeeded((i) => resyncs.push(i))
 
+    // Reconnects observed in the recording itself, counted independently of the state machine below.
+    const activeConnIds = new Set(lines.filter((l) => l.source === 'ws' && l.role === 'active').map((l) => l.connId))
+    const reconnectsObserved = activeConnIds.size - 1
+
+    // Per-diff accounting: the only non-clean outcomes accepted are those caused by a connId change.
+    let activeConnId: number | null = null
+    let reconnectPending = false // between a connId change and the new conn's first non-duplicate diff
+    let recovering = false // inside a reconnect-caused resync episode, until a snapshot is accepted
+    let explainedEpisodes = 0
+    const unexplained: string[] = []
+
     let diffs = 0
     let snapshotsOffered = 0
     let snapshotsAccepted = 0
@@ -58,7 +69,10 @@ describe.each(sessions)('real recording %s', (session) => {
       if (l.source === 'rest' && l.path?.startsWith('/api/v3/depth')) {
         if (!book.getStatus().synced) {
           snapshotsOffered++
-          if (book.applySnapshot(toSnapshot(meta.symbol, l.data)).ok) snapshotsAccepted++
+          if (book.applySnapshot(toSnapshot(meta.symbol, l.data)).ok) {
+            snapshotsAccepted++
+            recovering = false
+          }
         }
         continue
       }
@@ -74,7 +88,25 @@ describe.each(sessions)('real recording %s', (session) => {
         toVersion: p.body.toVersion,
         ts: p.sendTime ?? l.recvTs,
       }
-      book.applyDiff(u)
+      if (activeConnId !== null && l.connId !== activeConnId) reconnectPending = true
+      activeConnId = l.connId
+      const resyncsBefore = resyncs.length
+      const r = book.applyDiff(u)
+      const at = `${r} ${u.fromVersion}..${u.toVersion} conn ${l.connId}`
+      if (reconnectPending) {
+        if (r !== 'duplicate') {
+          // duplicates allowed until the new stream passes our version
+          reconnectPending = false
+          if (r === 'gap') {
+            // the ONLY accepted gap: the first non-duplicate diff of a new connection
+            recovering = true
+            explainedEpisodes++
+          } else if (r !== 'applied' && r !== 'overlap-applied' && r !== 'buffered') unexplained.push(at)
+        }
+      } else if (r !== 'applied' && r !== 'buffered') {
+        unexplained.push(at) // any gap/duplicate/overlap/crossed on a steady stream
+      }
+      if (resyncs.length > resyncsBefore && !recovering) unexplained.push(`resync ${resyncs.at(-1)!.reason} at ${at}`)
       diffs++
     }
 
@@ -82,11 +114,12 @@ describe.each(sessions)('real recording %s', (session) => {
     expect(diffs).toBeGreaterThan(50)
     expect(missingSendTime).toBe(0)
     expect(snapshotsOffered).toBeGreaterThanOrEqual(1)
-    expect(snapshotsAccepted).toBe(1) // the first offer succeeds; later ones are not needed
-    expect(resyncs).toEqual([])
+    expect(unexplained).toEqual([])
+    // With no explained episodes this is the original strict assertion: exactly one snapshot accepted.
+    expect(snapshotsAccepted).toBe(1 + explainedEpisodes)
+    // Guard: an explained episode must coincide with a reconnect actually present in the recording.
+    expect(explainedEpisodes === 0 || reconnectsObserved > 0).toBe(true)
     expect(s.synced).toBe(true)
-    expect(s.duplicatesIgnored).toBe(0)
-    expect(s.overlapsApplied).toBe(0) // single connection, no rotation in these recordings
     expect(s.updatesApplied).toBeGreaterThan(0)
 
     const top = book.getTopN(20)!
