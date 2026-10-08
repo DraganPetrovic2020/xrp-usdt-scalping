@@ -42,7 +42,7 @@ const EnvSchema = z
     WS_PONG_TIMEOUT_MS: envInt(10 * SECOND, 1 * SECOND, 30 * SECOND),
     /** Proactive make-before-break rotation; MEXC closes connections after 24 h. */
     WS_ROTATE_AFTER_MS: envInt(23 * HOUR + 50 * 60 * SECOND, 60 * SECOND, 24 * HOUR - 60 * SECOND),
-    WS_BACKOFF_BASE_MS: envInt(500, 50, 60 * SECOND),
+    WS_BACKOFF_BASE_MS: envInt(1 * SECOND, 50, 60 * SECOND),
     WS_BACKOFF_MAX_MS: envInt(30 * SECOND, 1 * SECOND, 10 * 60 * SECOND),
 
     // Persistence

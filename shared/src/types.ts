@@ -15,7 +15,11 @@ export type DecimalString = z.infer<typeof DecimalStringSchema>
 export const ModeSchema = z.enum(['paper', 'live'])
 export type Mode = z.infer<typeof ModeSchema>
 
-export const ConnStateSchema = z.enum(['connecting', 'syncing', 'live', 'reconnecting', 'closed'])
+/**
+ * Transport states (connecting, live, rotating, reconnecting, closed) come from the ws client;
+ * 'syncing' is set by the order-book layer while it rebuilds from a REST snapshot.
+ */
+export const ConnStateSchema = z.enum(['connecting', 'syncing', 'live', 'rotating', 'reconnecting', 'closed'])
 export type ConnState = z.infer<typeof ConnStateSchema>
 
 export const OrderSideSchema = z.enum(['BUY', 'SELL'])
