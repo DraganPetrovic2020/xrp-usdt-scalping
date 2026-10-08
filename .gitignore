@@ -19,3 +19,6 @@ bot/data/
 *.db-wal
 *.db-shm
 .env
+
+# Replay fixtures: only compressed frames are committable (frames.ndjson.gz)
+bot/test/fixtures/mexc-recordings/*/frames.ndjson

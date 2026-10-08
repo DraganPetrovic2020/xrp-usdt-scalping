@@ -7,13 +7,14 @@
  *   the next one, and the new connection's frames continue from there.
  * - REST: every snapshot request is answered with the NEXT recorded /api/v3/depth body in the
  *   timeline, so recovery takes as long as it would have.
- * - Ground truth: each later recorded snapshot (not consumed by the feed) seeds a shadow book from a
- *   rolling buffer of recent diffs; whenever shadow and feed reach the same version, their top 20
- *   must match exactly.
+ * - Ground truth: EVERY recorded snapshot the feed did not consume (a stable feed consumes only the
+ *   first) seeds a shadow book from a rolling buffer of recent diffs; when shadow and feed reach the
+ *   same version, their top 20 must match exactly. Every snapshot is accounted for in exactly one
+ *   bucket (fed to the feed, skipped while unavailable, compared, underflow, rejected, superseded,
+ *   abandoned on reconnect, pending at end) and the buckets must add up.
  *
  * A one-line JSON summary per session is printed for inspection.
  */
-import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -22,41 +23,16 @@ import { LocalOrderBook } from '../src/exchange/mexc-spot/local-order-book.js'
 import { decodePush } from '../src/exchange/mexc-spot/proto/decode.js'
 import { MexcWsClient } from '../src/exchange/mexc-spot/ws-client.js'
 import type { BookLevel, BookSnapshot, BookUpdate } from '../src/exchange/types.js'
-import { dec } from '../src/util/decimal.js'
 import type { Logger } from '../src/util/logger.js'
 import { FakeSocket, type FakeServerBehaviour } from './helpers/fake-socket.js'
+import { listSessions, readAllFrames, readMeta, toSnapshot } from './helpers/recordings.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/mexc-recordings')
-const sessions = readdirSync(ROOT, { withFileTypes: true })
-  .filter((d) => d.isDirectory())
-  .map((d) => d.name)
-  .sort()
+const sessions = listSessions(ROOT)
 
 const TOP_N = 20
 const RING_SIZE = 200 // ≈ 20 s of 100 ms diffs
 const STALENESS_TOUCHES_PER_10_MIN = 100
-
-interface Line {
-  connId: number
-  recvTs: number
-  role: 'active' | 'standby' | null
-  source: 'ws' | 'rest'
-  kind: 'binary' | 'text'
-  data: string
-  path?: string
-}
-
-interface Meta {
-  symbol: string
-  channels: string[]
-  restSnapshot?: { everyMs?: number }
-}
-
-function toSnapshot(symbol: string, body: string): BookSnapshot {
-  const j = JSON.parse(body) as { lastUpdateId: number; bids: [string, string][]; asks: [string, string][] }
-  const lv = ([p, q]: [string, string]): BookLevel => ({ price: dec(p), qty: dec(q) })
-  return { symbol, lastUpdateId: BigInt(j.lastUpdateId), bids: j.bids.map(lv), asks: j.asks.map(lv) }
-}
 
 const flat = (ls: BookLevel[]) => ls.map((l) => `${l.price.toFixed()}x${l.qty.toFixed()}`)
 
@@ -66,13 +42,10 @@ afterEach(() => {
 
 describe.each(sessions)('feed replay %s', (session) => {
   const dir = path.join(ROOT, session)
-  const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8')) as Meta
-  const lines = readFileSync(path.join(dir, 'frames.ndjson'), 'utf8')
-    .trim()
-    .split('\n')
-    .map((l) => JSON.parse(l) as Line)
+  const meta = readMeta(dir)
 
   it('replays end-to-end through MexcBookFeed with only reconnect-caused unavailability and exchange-consistent books', async () => {
+    const lines = await readAllFrames(dir) // before faking timers: file streams use real timers
     const t0 = lines[0]!.recvTs
     const tEnd = lines.at(-1)!.recvTs
     vi.useFakeTimers({ now: t0 })
@@ -116,9 +89,12 @@ describe.each(sessions)('feed replay %s', (session) => {
     let shadow: LocalOrderBook | null = null
     let snapshotsInRecording = 0
     let snapshotsToFeed = 0
+    let snapshotsSkippedUnavailable = 0
     let shadowsStarted = 0
     let underflows = 0
     let comparisons = 0
+    let shadowsSuperseded = 0
+    let shadowsAbandonedOnReconnect = 0
     const shadowRejected: string[] = []
     const mismatches: unknown[] = []
 
@@ -171,7 +147,16 @@ describe.each(sessions)('feed replay %s', (session) => {
           await vi.advanceTimersByTimeAsync(0)
           continue
         }
-        if (!feed.getStatus().available) continue
+        if (!feed.getStatus().available) {
+          snapshotsSkippedUnavailable++
+          continue
+        }
+        if (shadow) {
+          // The previous shadow never reached the feed's version within a whole snapshot interval.
+          shadowsSuperseded++
+          console.warn(`[${session}] shadow superseded before an aligned comparison (version ${shadow.getStatus().lastUpdateId})`)
+          shadow = null
+        }
         shadowsStarted++
         const sh = new LocalOrderBook({ symbol: meta.symbol }) // silent: its warnings must not be counted
         for (const u of ring) sh.applyDiff(u)
@@ -195,6 +180,7 @@ describe.each(sessions)('feed replay %s', (session) => {
         sockets[cur]!.drop(1006, 'replay: recorded reconnect')
         reconnects++
         lastReconnectAt = Date.now()
+        if (shadow) shadowsAbandonedOnReconnect++
         shadow = null
         ring.length = 0
         for (let waited = 0; sockets.length <= k && waited < 120_000; waited += 100) await vi.advanceTimersByTimeAsync(100)
@@ -238,11 +224,15 @@ describe.each(sessions)('feed replay %s', (session) => {
       switches: switches.length,
       snapshotsInRecording,
       snapshotsToFeed,
+      snapshotsSkippedUnavailable,
       shadowsStarted,
       comparisons,
       mismatches: mismatches.length,
       underflows,
       shadowRejected,
+      shadowsSuperseded,
+      shadowsAbandonedOnReconnect,
+      shadowPendingAtEnd: shadow ? 1 : 0,
       staleWarnings: staleWarnings.length,
       staleTouches,
       errors: entries.filter((e) => e.level === 'error').length,
@@ -272,7 +262,15 @@ describe.each(sessions)('feed replay %s', (session) => {
 
     // Ground truth: every aligned comparison must match the exchange's snapshot exactly.
     expect(mismatches).toEqual([])
-    if (shadowsStarted - underflows - shadowRejected.length > 0) expect(comparisons).toBeGreaterThan(0)
+    // Accounting: every recorded snapshot lands in exactly one bucket…
+    expect(snapshotsToFeed + snapshotsSkippedUnavailable + shadowsStarted).toBe(snapshotsInRecording)
+    // …and every shadow ends in exactly one outcome.
+    const pendingAtEnd = shadow ? 1 : 0
+    expect(comparisons + underflows + shadowRejected.length + shadowsSuperseded + shadowsAbandonedOnReconnect + pendingAtEnd).toBe(
+      shadowsStarted,
+    )
+    // A shadow must align with the feed within one snapshot interval; losing checks silently is a failure.
+    expect(shadowsSuperseded).toBe(0)
 
     if (feed.getStatus().available) {
       const top = feed.getTopN(TOP_N)!

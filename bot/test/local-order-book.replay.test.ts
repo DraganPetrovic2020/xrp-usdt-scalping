@@ -2,50 +2,28 @@
  * Real-data corpus: replays every recording under test/fixtures/mexc-recordings/<session>/
  * (produced by `pnpm record`) through the real decoder and the local order book.
  *
- * Drop additional sessions into that directory and they are picked up automatically.
+ * Drop additional sessions into that directory and they are picked up automatically
+ * (frames.ndjson or frames.ndjson.gz; see test/helpers/recordings.ts).
  * For each session: diffs are fed in receive order (active connection only) and every REST
  * snapshot is offered to the book while it is unsynced, as the live wiring will do.
  */
-import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { LocalOrderBook, type ResyncInfo } from '../src/exchange/mexc-spot/local-order-book.js'
 import { decodePush } from '../src/exchange/mexc-spot/proto/decode.js'
-import type { BookLevel, BookSnapshot, BookUpdate } from '../src/exchange/types.js'
-import { dec } from '../src/util/decimal.js'
+import type { BookUpdate } from '../src/exchange/types.js'
+import { listSessions, readAllFrames, readMeta, toSnapshot } from './helpers/recordings.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/mexc-recordings')
-const sessions = readdirSync(ROOT, { withFileTypes: true })
-  .filter((d) => d.isDirectory())
-  .map((d) => d.name)
-  .sort()
-
-interface Line {
-  connId: number
-  recvTs: number
-  role: 'active' | 'standby' | null
-  source: 'ws' | 'rest'
-  kind: 'binary' | 'text'
-  data: string
-  path?: string
-}
-
-function toSnapshot(symbol: string, body: string): BookSnapshot {
-  const j = JSON.parse(body) as { lastUpdateId: number; bids: [string, string][]; asks: [string, string][] }
-  const lv = ([p, q]: [string, string]): BookLevel => ({ price: dec(p), qty: dec(q) })
-  return { symbol, lastUpdateId: BigInt(j.lastUpdateId), bids: j.bids.map(lv), asks: j.asks.map(lv) }
-}
+const sessions = listSessions(ROOT)
 
 describe.each(sessions)('real recording %s', (session) => {
   const dir = path.join(ROOT, session)
-  const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8')) as { symbol: string }
-  const lines = readFileSync(path.join(dir, 'frames.ndjson'), 'utf8')
-    .trim()
-    .split('\n')
-    .map((l) => JSON.parse(l) as Line)
+  const meta = readMeta(dir)
 
-  it('replays through decoder + book with no unexplained resyncs and a sane book', () => {
+  it('replays through decoder + book with no unexplained resyncs and a sane book', async () => {
+    const lines = await readAllFrames(dir)
     const book = new LocalOrderBook({ symbol: meta.symbol })
     const resyncs: ResyncInfo[] = []
     book.onResyncNeeded((i) => resyncs.push(i))
