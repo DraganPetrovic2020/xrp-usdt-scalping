@@ -13,3 +13,9 @@ __v0_jsx-dev-runtime.ts
 node_modules
 .next/
 .DS_Store
+# Bot runtime data (SQLite DB, backups, recordings) and secrets
+bot/data/
+*.db
+*.db-wal
+*.db-shm
+.env
