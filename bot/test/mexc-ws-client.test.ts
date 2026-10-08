@@ -1,119 +1,15 @@
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import protobuf from 'protobufjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConnState } from '@xrp/shared'
 import type { RawFrame } from '../src/exchange/types.js'
 import {
   backoffDelay,
-  mexcSpotChannels,
   MexcWsClient,
   type MexcWsClientOptions,
   type PushMeta,
-  type SocketCloseEvent,
-  type SocketLike,
-  type SocketMessageEvent,
 } from '../src/exchange/mexc-spot/ws-client.js'
 import type { DecodedPush } from '../src/exchange/mexc-spot/proto/decode.js'
-
-/* ---------------- fixtures ---------------- */
-
-const Wrapper = protobuf
-  .loadSync(
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/exchange/mexc-spot/proto/upstream/PushDataV3ApiWrapper.proto'),
-  )
-  .lookupType('PushDataV3ApiWrapper')
-
-const [DEPTH_CH, DEALS_CH] = mexcSpotChannels('XRPUSDT', '100ms') as [string, string]
-
-function depthFrame(from: number, to: number): Uint8Array {
-  return Wrapper.encode(
-    Wrapper.fromObject({
-      channel: DEPTH_CH,
-      symbol: 'XRPUSDT',
-      sendTime: '1760000000000',
-      publicAggreDepths: {
-        asks: [{ price: '2.5346', quantity: '100' }],
-        bids: [{ price: '2.5345', quantity: '200' }],
-        eventType: DEPTH_CH,
-        fromVersion: String(from),
-        toVersion: String(to),
-      },
-    }),
-  ).finish()
-}
-
-/* ---------------- fake WebSocket ---------------- */
-
-/**
- * Copy exactly the view's bytes into a fresh ArrayBuffer. protobufjs returns a Node Buffer,
- * whose `.buffer` (even after Buffer#slice, which is a view) is the shared 8 KB pool.
- */
-function exactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const out = new ArrayBuffer(bytes.byteLength)
-  new Uint8Array(out).set(bytes)
-  return out
-}
-
-interface FakeServerBehaviour {
-  autoOpen: boolean
-  autoAck: boolean
-  autoPong: boolean
-}
-
-class FakeSocket implements SocketLike {
-  binaryType = 'blob'
-  onopen: ((ev: unknown) => void) | null = null
-  onmessage: ((ev: SocketMessageEvent) => void) | null = null
-  onclose: ((ev: SocketCloseEvent) => void) | null = null
-  onerror: ((ev: unknown) => void) | null = null
-  readonly sent: string[] = []
-  closedWith: { code?: number; reason?: string } | null = null
-
-  constructor(
-    readonly url: string,
-    readonly server: FakeServerBehaviour,
-  ) {
-    if (server.autoOpen) queueMicrotask(() => this.open())
-  }
-
-  open(): void {
-    this.onopen?.({})
-  }
-
-  send(data: string): void {
-    this.sent.push(data)
-    const msg = JSON.parse(data) as { method: string; params?: string[] }
-    if (msg.method === 'PING' && this.server.autoPong) {
-      queueMicrotask(() => this.serverText('{"id":0,"code":0,"msg":"PONG"}'))
-    }
-    if (msg.method === 'SUBSCRIPTION' && this.server.autoAck) {
-      for (const ch of msg.params ?? []) queueMicrotask(() => this.serverText(JSON.stringify({ id: 0, code: 0, msg: ch })))
-    }
-  }
-
-  close(code?: number, reason?: string): void {
-    this.closedWith = { ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) }
-  }
-
-  /* server-side actions */
-  serverText(s: string): void {
-    this.onmessage?.({ data: s })
-  }
-
-  serverBinary(bytes: Uint8Array): void {
-    // Real WHATWG WebSocket with binaryType='arraybuffer' delivers a standalone ArrayBuffer.
-    this.onmessage?.({ data: exactArrayBuffer(bytes) })
-  }
-
-  drop(code = 1006, reason = ''): void {
-    this.onclose?.({ code, reason })
-  }
-
-  get pings(): number {
-    return this.sent.filter((s) => s.includes('"PING"')).length
-  }
-}
+import { FakeSocket, type FakeServerBehaviour } from './helpers/fake-socket.js'
+import { DEALS_CH, DEPTH_CH, depthFrame, exactArrayBuffer, Wrapper } from './helpers/mexc-frames.js'
 
 /* ---------------- harness ---------------- */
 

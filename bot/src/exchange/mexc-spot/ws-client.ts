@@ -67,6 +67,22 @@ export interface PushMeta {
   recvTs: number
 }
 
+/** Why a connection became active. */
+export type ActivationKind = 'connect' | 'rotation' | 'rotation-timeout' | 'failover'
+
+/**
+ * Connection lifecycle, for consumers that keep per-connection state (the book feed).
+ * Ordering guarantees:
+ *   - on promotion, 'active' for the new conn is emitted BEFORE 'closed' for the old one,
+ *     so a consumer can switch over without an empty interval;
+ *   - on loss of the active conn without a ready standby, 'closed' is emitted and a later
+ *     'active' (kind 'connect') follows when the reconnect is opened.
+ */
+export type ConnLifecycleEvent =
+  | { type: 'active'; connId: number; previousConnId: number | null; kind: ActivationKind; reason: string }
+  | { type: 'standby'; connId: number }
+  | { type: 'closed'; connId: number; reason: string }
+
 export interface MexcWsClientOptions {
   url: string
   /** At most 30 per connection (MEXC limit). */
@@ -277,6 +293,8 @@ export class MexcWsClient {
   private attempt = 0
   /** Failed rotation attempts since the last successful rotation. */
   private rotationAttempt = 0
+  /** connId of the most recent active connection (kept after it dies, for previousConnId). */
+  private lastActiveId: number | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private rotateTimer: ReturnType<typeof setTimeout> | null = null
   private handoffTimer: ReturnType<typeof setTimeout> | null = null
@@ -285,6 +303,7 @@ export class MexcWsClient {
   private readonly rawListeners = new Set<(f: RawFrame, role: ConnRole) => void>()
   private readonly pushListeners = new Set<(p: DecodedPush, meta: PushMeta) => void>()
   private readonly stateListeners = new Set<(s: ConnState, reason?: string) => void>()
+  private readonly lifecycleListeners = new Set<(e: ConnLifecycleEvent) => void>()
 
   constructor(options: MexcWsClientOptions) {
     if (options.channels.length === 0) throw new RangeError('at least one channel required')
@@ -329,6 +348,16 @@ export class MexcWsClient {
     return () => this.stateListeners.delete(cb)
   }
 
+  onConnLifecycle(cb: (e: ConnLifecycleEvent) => void): Unsubscribe {
+    this.lifecycleListeners.add(cb)
+    return () => this.lifecycleListeners.delete(cb)
+  }
+
+  /** True when promotion waits for completeRotation(). Consumers that resync on the standby require it. */
+  get awaitsRotationHandoff(): boolean {
+    return this.opts.awaitRotationHandoff
+  }
+
   start(): void {
     if (this.running) return
     this.running = true
@@ -340,16 +369,20 @@ export class MexcWsClient {
     if (!this.running) return
     this.running = false
     this.clearTimers()
-    this.standby?.close('stop')
-    this.active?.close('stop')
+    const closing = [this.standby, this.active]
     this.standby = this.active = null
+    for (const c of closing) {
+      if (!c) continue
+      c.close('stop')
+      this.emitLifecycle({ type: 'closed', connId: c.id, reason: 'stop()' })
+    }
     this.setState('closed', 'stop()')
   }
 
   /** Promote the standby connection now. Only meaningful while rotating with awaitRotationHandoff. */
   completeRotation(): void {
     if (this.state !== 'rotating' || !this.standby?.subscribed) return
-    this.promoteStandby('handoff complete')
+    this.promoteStandby('rotation', 'handoff complete')
   }
 
   /* ---- orchestration ---- */
@@ -357,6 +390,8 @@ export class MexcWsClient {
   private connect(): void {
     this.setState('connecting')
     this.active = this.newConn()
+    this.emitLifecycle({ type: 'active', connId: this.active.id, previousConnId: this.lastActiveId, kind: 'connect', reason: 'connect' })
+    this.lastActiveId = this.active.id
   }
 
   private newConn(): Conn {
@@ -397,7 +432,7 @@ export class MexcWsClient {
     for (const cb of this.pushListeners) safeCall(this.log, () => cb(push, meta))
 
     if (role === 'standby' && !this.opts.awaitRotationHandoff && conn.subscribed) {
-      this.promoteStandby('standby streaming')
+      this.promoteStandby('rotation', 'standby streaming')
     }
   }
 
@@ -409,9 +444,9 @@ export class MexcWsClient {
     } else if (conn === this.standby) {
       this.log.info({ connId: conn.id }, 'standby subscribed')
       if (this.opts.awaitRotationHandoff) {
-        this.handoffTimer = setTimeout(() => this.promoteStandby('handoff timeout'), this.opts.rotationHandoffTimeoutMs)
+        this.handoffTimer = setTimeout(() => this.promoteStandby('rotation-timeout', 'handoff timeout'), this.opts.rotationHandoffTimeoutMs)
       } else if (conn.streaming) {
-        this.promoteStandby('standby streaming')
+        this.promoteStandby('rotation', 'standby streaming')
       }
     }
   }
@@ -425,6 +460,7 @@ export class MexcWsClient {
       this.log.warn({ connId: conn.id, reason }, 'standby failed; staying on active connection')
       this.standby = null
       this.clearHandoffTimer()
+      this.emitLifecycle({ type: 'closed', connId: conn.id, reason })
       this.setState('live', `rotation failed: ${reason}`)
       const delay = backoffDelay(this.rotationAttempt++, this.opts.backoffBaseMs, this.opts.backoffMaxMs, this.opts.backoffJitter, this.random)
       this.rotateTimer = setTimeout(() => this.beginRotation(), delay)
@@ -436,12 +472,19 @@ export class MexcWsClient {
     this.clearRotateTimer()
 
     if (this.standby?.subscribed) {
-      this.promoteStandby(`active died: ${reason}`)
+      // Promote first, then report the dead conn closed: consumers never see "no active".
+      this.promoteStandby('failover', `active died: ${reason}`)
+      this.emitLifecycle({ type: 'closed', connId: conn.id, reason })
       return
     }
-    this.standby?.close('active died before standby was ready')
+    this.emitLifecycle({ type: 'closed', connId: conn.id, reason })
+    const orphan = this.standby
     this.standby = null
     this.clearHandoffTimer()
+    if (orphan) {
+      orphan.close('active died before standby was ready')
+      this.emitLifecycle({ type: 'closed', connId: orphan.id, reason: 'active died before standby was ready' })
+    }
 
     const delay = backoffDelay(this.attempt++, this.opts.backoffBaseMs, this.opts.backoffMaxMs, this.opts.backoffJitter, this.random)
     this.log.warn({ connId: conn.id, reason, delayMs: delay, attempt: this.attempt }, 'connection lost; reconnecting')
@@ -462,20 +505,30 @@ export class MexcWsClient {
     if (!this.running || !this.active || this.standby) return
     this.setState('rotating', `conn ${this.active.id} reached rotation age`)
     this.standby = this.newConn()
+    this.emitLifecycle({ type: 'standby', connId: this.standby.id })
   }
 
-  private promoteStandby(reason: string): void {
+  private promoteStandby(kind: Exclude<ActivationKind, 'connect'>, reason: string): void {
     const next = this.standby
     if (!next) return
     const old = this.active
     this.clearHandoffTimer()
     this.standby = null
     this.active = next
-    old?.close('rotated')
+    this.emitLifecycle({ type: 'active', connId: next.id, previousConnId: this.lastActiveId, kind, reason })
+    this.lastActiveId = next.id
+    if (old) {
+      old.close('rotated')
+      this.emitLifecycle({ type: 'closed', connId: old.id, reason: 'rotated' })
+    }
     this.attempt = 0
     this.rotationAttempt = 0
     this.setState('live', `rotated to conn ${next.id}: ${reason}`)
     this.scheduleRotation()
+  }
+
+  private emitLifecycle(e: ConnLifecycleEvent): void {
+    for (const cb of this.lifecycleListeners) safeCall(this.log, () => cb(e))
   }
 
   private setState(s: ConnState, reason?: string): void {
