@@ -26,6 +26,7 @@
  */
 import type { ConnState } from '@xrp/shared'
 import type { RawFrame, Unsubscribe } from '../types.js'
+import { noopLogger, type Logger } from '../../util/logger.js'
 import { decodePush, type DecodedPush } from './proto/decode.js'
 
 /* ---------------- Socket abstraction (WHATWG WebSocket subset) ---------------- */
@@ -54,14 +55,7 @@ const defaultSocketFactory: SocketFactory = (url) => new WebSocket(url) as unkno
 
 /* ---------------- Public types ---------------- */
 
-export interface Logger {
-  debug(obj: object, msg?: string): void
-  info(obj: object, msg?: string): void
-  warn(obj: object, msg?: string): void
-  error(obj: object, msg?: string): void
-}
-
-const noopLogger: Logger = { debug() {}, info() {}, warn() {}, error() {} }
+export type { Logger }
 
 /** 'standby' only during rotation, for the not-yet-promoted connection. */
 export type ConnRole = 'active' | 'standby'

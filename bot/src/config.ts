@@ -54,6 +54,9 @@ const EnvSchema = z
     /** rclone remote path, e.g. "b2:my-bucket/xrp-bot". Off-site copy is skipped when unset. */
     BACKUP_REMOTE: z.string().min(1).optional(),
 
+    /** Fixed clock offset (MEXC − local, ms). When unset, the bot measures it at startup. */
+    CLOCK_OFFSET_MS: z.coerce.number().int().min(-10 * 60 * SECOND).max(10 * 60 * SECOND).optional(),
+
     LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
   })
   .superRefine((env, ctx) => {
@@ -101,6 +104,8 @@ export interface Config {
   heartbeatIntervalMs: number
   record: boolean
   backup: { keepHourly: number; keepDaily: number; remote?: string }
+  /** Undefined = measure at startup (see state/clock.ts). */
+  clockOffsetMs?: number
   logLevel: Env['LOG_LEVEL']
 }
 
@@ -158,6 +163,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
       keepDaily: e.BACKUP_KEEP_DAILY,
       ...(e.BACKUP_REMOTE ? { remote: e.BACKUP_REMOTE } : {}),
     },
+    ...(e.CLOCK_OFFSET_MS !== undefined ? { clockOffsetMs: e.CLOCK_OFFSET_MS } : {}),
     logLevel: e.LOG_LEVEL,
   }
 }

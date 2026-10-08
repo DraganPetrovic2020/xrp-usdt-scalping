@@ -1,0 +1,17 @@
+{
+  "startedAt": "2026-10-08T17:05:17.038Z",
+  "symbol": "XRPUSDT",
+  "channels": [
+    "spot@public.aggre.depth.v3.api.pb@100ms@XRPUSDT",
+    "spot@public.aggre.deals.v3.api.pb@100ms@XRPUSDT"
+  ],
+  "botVersion": "0.1.0",
+  "gitCommit": "ff5dfa726d68c03fd25d1258ea2aca49f80b1d42-dirty",
+  "wsUrl": "wss://wbs-api.mexc.com/ws",
+  "restSnapshot": {
+    "url": "https://api.mexc.com/api/v3/depth?symbol=XRPUSDT&limit=5000",
+    "firstAfterMs": 2000,
+    "everyMs": 60000
+  },
+  "format": "frames.ndjson: {connId, recvTs, role, source, kind, data[, path]}; binary data is base64"
+}
