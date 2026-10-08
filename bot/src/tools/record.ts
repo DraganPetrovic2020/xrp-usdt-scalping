@@ -1,24 +1,26 @@
 /**
  * Minimal market-data recorder (throwaway-quality tooling).
  *
- *   pnpm --filter @xrp/bot record [--duration <seconds>] [--out <dir>]
+ *   pnpm --filter @xrp/bot record [--duration <seconds>] [--out <dir>] [--snapshot-interval <seconds>]
  *
  * Writes <out>/<YYYYMMDD-HHmmss UTC>/
  *   meta.json      { startedAt, symbol, channels, botVersion, gitCommit, ... }
  *   frames.ndjson  one line per frame, in receive order:
  *     { connId, recvTs, role, source, kind, data }   (+ path for REST frames)
  *     data = base64 for binary frames, the raw string for text frames.
+ *   session.log    everything the recorder prints to stderr (state changes, reconnect reasons,
+ *                  snapshot errors, periodic stats), also shown on the terminal.
  *
  * Besides every WebSocket frame (captured via onRaw, before decoding), it records the raw
- * body of a REST depth snapshot shortly after the stream goes live and then every 60 s
- * (source 'rest', connId 0, role null). Replay needs a snapshot to seed the book, and later
+ * body of a REST depth snapshot shortly after the stream goes live and then every
+ * --snapshot-interval seconds (default 60; source 'rest', connId 0, role null). Replay needs a snapshot to seed the book, and later
  * snapshots let tests check a replayed book against ground truth.
  *
  * Ctrl-C (or --duration) stops the client and flushes the file. A second Ctrl-C exits immediately.
  */
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -28,7 +30,7 @@ import { mexcSpotChannels, MexcWsClient, type ConnRole } from '../exchange/mexc-
 import type { RawFrame } from '../exchange/types.js'
 
 const SNAPSHOT_FIRST_DELAY_MS = 2_000
-const SNAPSHOT_INTERVAL_MS = 60_000
+const DEFAULT_SNAPSHOT_INTERVAL_S = 60
 const STATS_INTERVAL_MS = 10_000
 
 const BOT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -45,16 +47,19 @@ interface FrameLine {
 
 async function main(): Promise<void> {
   const { values } = parseArgs({
-    options: { duration: { type: 'string' }, out: { type: 'string' } },
+    options: { duration: { type: 'string' }, out: { type: 'string' }, 'snapshot-interval': { type: 'string' } },
     strict: true,
   })
   const durationS = values.duration === undefined ? undefined : z.coerce.number().int().positive().parse(values.duration)
+  const snapshotIntervalMs =
+    z.coerce.number().int().min(1).max(3_600).default(DEFAULT_SNAPSHOT_INTERVAL_S).parse(values['snapshot-interval']) * 1_000
 
   const cfg = loadConfig(process.env, BOT_ROOT)
   const outRoot = values.out ? path.resolve(values.out) : cfg.paths.recordingsDir
   const startedAt = new Date()
   const sessionDir = path.join(outRoot, sessionName(startedAt))
   mkdirSync(sessionDir, { recursive: true })
+  sessionLogPath = path.join(sessionDir, 'session.log')
 
   const channels = mexcSpotChannels(cfg.symbol, cfg.mexc.depthInterval)
   const snapshotPath = `/api/v3/depth?symbol=${cfg.symbol}&limit=${cfg.mexc.bookSnapshotLimit}`
@@ -68,7 +73,7 @@ async function main(): Promise<void> {
         botVersion: botVersion(),
         gitCommit: gitCommit(),
         wsUrl: cfg.mexc.wsUrl,
-        restSnapshot: { url: cfg.mexc.restUrl + snapshotPath, firstAfterMs: SNAPSHOT_FIRST_DELAY_MS, everyMs: SNAPSHOT_INTERVAL_MS },
+        restSnapshot: { url: cfg.mexc.restUrl + snapshotPath, firstAfterMs: SNAPSHOT_FIRST_DELAY_MS, everyMs: snapshotIntervalMs },
         format: 'frames.ndjson: {connId, recvTs, role, source, kind, data[, path]}; binary data is base64',
       },
       null,
@@ -126,7 +131,7 @@ async function main(): Promise<void> {
     if (s === 'live' && !snapshotTimer) {
       snapshotTimer = setTimeout(function tick() {
         void takeSnapshot()
-        snapshotTimer = setTimeout(tick, SNAPSHOT_INTERVAL_MS)
+        snapshotTimer = setTimeout(tick, snapshotIntervalMs)
       }, SNAPSHOT_FIRST_DELAY_MS)
     }
   })
@@ -160,7 +165,9 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void stop('SIGTERM').then(() => process.exit(0)))
   const durationTimer = durationS ? setTimeout(() => void stop(`--duration ${durationS}s elapsed`), durationS * 1_000) : undefined
 
-  log(`recording ${cfg.symbol} → ${sessionDir}${durationS ? ` for ${durationS}s` : ' until Ctrl-C'}`)
+  log(
+    `recording ${cfg.symbol} → ${sessionDir}${durationS ? ` for ${durationS}s` : ' until Ctrl-C'}, snapshot every ${snapshotIntervalMs / 1_000}s`,
+  )
   client.start()
 }
 
@@ -187,8 +194,20 @@ function gitCommit(): string {
   }
 }
 
+/** Set once the session folder exists; log lines are then also appended to <session>/session.log. */
+let sessionLogPath: string | null = null
+
 function log(msg: string): void {
-  process.stderr.write(`${new Date().toISOString()} ${msg}\n`)
+  const line = `${new Date().toISOString()} ${msg}\n`
+  process.stderr.write(line)
+  // Synchronous append: low volume, and the last lines (incl. 'fatal') survive an abrupt exit.
+  if (sessionLogPath) {
+    try {
+      appendFileSync(sessionLogPath, line)
+    } catch {
+      // never let logging take the recorder down
+    }
+  }
 }
 
 const consoleLogger = {
