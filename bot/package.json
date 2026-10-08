@@ -8,7 +8,8 @@
     "lint": "eslint src",
     "test": "vitest run",
     "test:watch": "vitest",
-    "proto:gen": "pbjs -t static-module -w esm --force-number --no-delimited --no-service --no-typeurl -p src/exchange/mexc-spot/proto/upstream -o src/exchange/mexc-spot/proto/generated/mexc-push.js src/exchange/mexc-spot/proto/PushDataV3ApiWrapper.subset.proto && pbts -o src/exchange/mexc-spot/proto/generated/mexc-push.d.ts src/exchange/mexc-spot/proto/generated/mexc-push.js"
+    "proto:gen": "pbjs -t static-module -w esm --force-number --no-delimited --no-service --no-typeurl -p src/exchange/mexc-spot/proto/upstream -o src/exchange/mexc-spot/proto/generated/mexc-push.js src/exchange/mexc-spot/proto/PushDataV3ApiWrapper.subset.proto && pbts -o src/exchange/mexc-spot/proto/generated/mexc-push.d.ts src/exchange/mexc-spot/proto/generated/mexc-push.js",
+    "record": "tsx src/tools/record.ts"
   },
   "dependencies": {
     "@xrp/shared": "workspace:*",

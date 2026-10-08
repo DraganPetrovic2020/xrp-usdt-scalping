@@ -63,10 +63,12 @@ export interface Logger {
 
 const noopLogger: Logger = { debug() {}, info() {}, warn() {}, error() {} }
 
+/** 'standby' only during rotation, for the not-yet-promoted connection. */
+export type ConnRole = 'active' | 'standby'
+
 export interface PushMeta {
   connId: number
-  /** 'standby' only during rotation, for the not-yet-promoted connection. */
-  role: 'active' | 'standby'
+  role: ConnRole
   recvTs: number
 }
 
@@ -293,7 +295,7 @@ export class MexcWsClient {
   private handoffTimer: ReturnType<typeof setTimeout> | null = null
   private running = false
 
-  private readonly rawListeners = new Set<(f: RawFrame) => void>()
+  private readonly rawListeners = new Set<(f: RawFrame, role: ConnRole) => void>()
   private readonly pushListeners = new Set<(p: DecodedPush, meta: PushMeta) => void>()
   private readonly stateListeners = new Set<(s: ConnState, reason?: string) => void>()
 
@@ -324,7 +326,8 @@ export class MexcWsClient {
     return this.state
   }
 
-  onRaw(cb: (f: RawFrame) => void): Unsubscribe {
+  /** `role` is the receiving connection's role at the moment the frame arrived. */
+  onRaw(cb: (f: RawFrame, role: ConnRole) => void): Unsubscribe {
     this.rawListeners.add(cb)
     return () => this.rawListeners.delete(cb)
   }
@@ -387,7 +390,9 @@ export class MexcWsClient {
 
   private handleFrame(conn: Conn, raw: RawFrame): void {
     // Raw listeners always run first and see every frame, including standby and undecodable ones.
-    for (const cb of this.rawListeners) safeCall(this.log, () => cb(raw))
+    // Handlers are detached on teardown, so a frame here always comes from the active or standby conn.
+    const rawRole: ConnRole = conn === this.standby ? 'standby' : 'active'
+    for (const cb of this.rawListeners) safeCall(this.log, () => cb(raw, rawRole))
     if (raw.kind !== 'binary') return
 
     let push: DecodedPush

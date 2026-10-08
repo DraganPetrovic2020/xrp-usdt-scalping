@@ -467,6 +467,26 @@ describe('MexcWsClient — 24 h rotation', () => {
     expect(h.sockets).toHaveLength(3)
   })
 
+  it('tags raw frames with the receiving connection role during overlap', async () => {
+    const h = setup({ awaitRotationHandoff: true })
+    const tagged: [number, string][] = []
+    h.client.onRaw((f, role) => tagged.push([f.connId, role]))
+    h.client.start()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(ROTATE_AT)
+    await vi.advanceTimersByTimeAsync(0)
+    tagged.length = 0
+    h.sockets[0]!.serverBinary(depthFrame(1, 1))
+    h.sockets[1]!.serverBinary(depthFrame(1, 1))
+    h.client.completeRotation()
+    h.sockets[1]!.serverBinary(depthFrame(2, 2))
+    expect(tagged).toEqual([
+      [1, 'active'],
+      [2, 'standby'],
+      [2, 'active'],
+    ])
+  })
+
   it('with awaitRotationHandoff, waits for completeRotation()', async () => {
     const h = setup({ awaitRotationHandoff: true })
     h.client.start()
