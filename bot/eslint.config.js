@@ -2,13 +2,19 @@
 import tseslint from 'typescript-eslint'
 
 const FLOAT_CONVERSION_BANS = [
+  // Narrow on purpose: Number.isSafeInteger / isFinite / isNaN / isInteger stay allowed.
   {
-    selector: "CallExpression[callee.type='Identifier'][callee.name='Number']",
-    message: 'No Number() in the bot: parse decimals with dec(), integers via zod in config.ts.',
+    selector: ":matches(CallExpression, NewExpression)[callee.type='Identifier'][callee.name='Number']",
+    message: 'No Number(x) / new Number(x) in the bot: parse decimals with dec(), integers via zod in config.ts.',
   },
   {
     selector: "CallExpression[callee.type='Identifier'][callee.name=/^parse(Float|Int)$/]",
     message: 'No parseFloat/parseInt in the bot: use dec() / decInt().',
+  },
+  {
+    selector:
+      "CallExpression[callee.type='MemberExpression'][callee.object.name='Number'][callee.property.name=/^parse(Float|Int)$/]",
+    message: 'No Number.parseFloat/parseInt in the bot: use dec() / decInt().',
   },
   {
     selector: "UnaryExpression[operator='+']",
