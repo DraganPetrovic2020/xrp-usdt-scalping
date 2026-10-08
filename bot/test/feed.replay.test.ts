@@ -87,6 +87,8 @@ describe.each(sessions)('feed replay %s', (session) => {
     /* ---- shadow ground-truth state ---- */
     const ring: BookUpdate[] = []
     let shadow: LocalOrderBook | null = null
+    /** lastUpdateId of the recorded snapshot the current shadow was seeded from. */
+    let shadowSeededFrom: bigint | null = null
     let snapshotsInRecording = 0
     let snapshotsToFeed = 0
     let snapshotsSkippedUnavailable = 0
@@ -94,6 +96,7 @@ describe.each(sessions)('feed replay %s', (session) => {
     let underflows = 0
     let comparisons = 0
     let shadowsSuperseded = 0
+    const supersededWindows: { seededFrom: string; shadowLastSeen: string; feedVersion: string; newSnapshot: string }[] = []
     let shadowsAbandonedOnReconnect = 0
     const shadowRejected: string[] = []
     const mismatches: unknown[] = []
@@ -152,9 +155,20 @@ describe.each(sessions)('feed replay %s', (session) => {
           continue
         }
         if (shadow) {
-          // The previous shadow never reached the feed's version within a whole snapshot interval.
+          // The previous shadow never reached the feed's version within a whole snapshot interval:
+          // record exactly which window lost its check.
           shadowsSuperseded++
-          console.warn(`[${session}] shadow superseded before an aligned comparison (version ${shadow.getStatus().lastUpdateId})`)
+          const w = {
+            seededFrom: String(shadowSeededFrom),
+            shadowLastSeen: String(shadow.getStatus().lastUpdateId),
+            feedVersion: String(feedVersion()),
+            newSnapshot: String(snap.lastUpdateId),
+          }
+          supersededWindows.push(w)
+          console.warn(
+            `[${session}] shadow superseded before an aligned comparison: seeded from ${w.seededFrom}, ` +
+              `last seen ${w.shadowLastSeen}, feed at ${w.feedVersion}, replaced by snapshot ${w.newSnapshot}`,
+          )
           shadow = null
         }
         shadowsStarted++
@@ -163,6 +177,7 @@ describe.each(sessions)('feed replay %s', (session) => {
         const res = sh.applySnapshot(snap)
         if (res.ok) {
           shadow = sh
+          shadowSeededFrom = snap.lastUpdateId
           tryCompare()
         } else if (res.reason === 'snapshot-too-old') {
           underflows++
@@ -231,6 +246,7 @@ describe.each(sessions)('feed replay %s', (session) => {
       underflows,
       shadowRejected,
       shadowsSuperseded,
+      supersededWindows,
       shadowsAbandonedOnReconnect,
       shadowPendingAtEnd: shadow ? 1 : 0,
       staleWarnings: staleWarnings.length,
