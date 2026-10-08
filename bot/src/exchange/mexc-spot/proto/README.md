@@ -11,16 +11,21 @@
 | License | Apache-2.0 — see [`upstream/LICENSE`](upstream/LICENSE) |
 
 `upstream/` contains **all** `.proto` files from that commit, byte-for-byte unmodified
-(`.gitattributes` disables line-ending conversion). They are the reference copy and are
-used by the tests to encode fixture frames from the full schema.
+(LF line endings, as stored upstream; `.gitattributes` disables line-ending conversion).
+They are the reference copy and are used by the tests to encode fixture frames from the
+full schema.
 
-SHA-256 of the files we generate from:
+SHA-256 of the files we generate from — identical to the raw git blobs
+(`git cat-file blob <commit>:<file> | sha256sum`):
 
 ```
-d4a0fd5bb1cc64af0e1c4f39bfae34fb899b60d80309732196b60e9c9b35dbdf  upstream/PushDataV3ApiWrapper.proto
-970d7a8971cb030914f694cefd0c90952fead1249b8afc2f545adef6bb6fbe17  upstream/PublicAggreDepthsV3Api.proto
-8b4635a11ce5df016e6f1d3f5e3c73c648c38405308e75fc6911b19d8ffd7e6f  upstream/PublicAggreDealsV3Api.proto
+1869bbb700319ea4a0844ec11860dade0868c6a3a444dd3db6455db3c578c4fd  upstream/PushDataV3ApiWrapper.proto
+77e5d4a690dab83901691c906abf910e904ebbbbcb3d3e345333785992f66994  upstream/PublicAggreDepthsV3Api.proto
+f86214c10eacaafa9ba3cfba6b8dec83ca99ba58cb45542d2aa25b3c86ec3243  upstream/PublicAggreDealsV3Api.proto
 ```
+
+When re-vendoring, copy from blobs (`git cat-file blob`), not from a checkout: a checkout
+on a machine with `core.autocrlf=true` rewrites line endings.
 
 ## What we generate
 
