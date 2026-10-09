@@ -12,7 +12,8 @@
     "record": "tsx src/tools/record.ts",
     "time-sync": "tsx src/tools/time-sync.ts",
     "passive-fill-sim": "tsx tools/passive-fill-sim.ts",
-    "screen-triangles": "tsx tools/screen-triangles.ts"
+    "screen-triangles": "tsx tools/screen-triangles.ts",
+    "maker-probe": "tsx tools/maker-probe.ts"
   },
   "dependencies": {
     "@xrp/shared": "workspace:*",
