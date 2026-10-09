@@ -244,6 +244,8 @@ export interface ProbeConfig {
   quoteEveryMs: number
   /** Running-totals STATUS line + summary rewrite interval. */
   statusEveryMs: number
+  /** Transient errors are skipped; the run stops only if loop iterations keep failing this long. */
+  maxErrorStreakMs: number
   pairs: PairSpec[]
 }
 
@@ -261,6 +263,7 @@ export const DEFAULT_CONFIG: ProbeConfig = {
   slowPollMs: 10_000,
   quoteEveryMs: 30_000,
   statusEveryMs: 60_000,
+  maxErrorStreakMs: 180_000,
   pairs: DEFAULT_PAIRS,
 }
 
@@ -321,7 +324,8 @@ export class MakerProbe {
   private readonly open = new Map<string, Quote>() // clientOrderId → quote
   private readonly fills = new Map<string, Fill>() // trade id → fill
   private readonly publicTrades = new Map<string, Map<string, PublicTrade & { symbol: string }>>()
-  private readonly inventory = new Map<string, number>() // base qty acquired by our fills (net)
+  private readonly inventory = new Map<string, number>() // base qty from our fills (net), plus seeded holdings
+  private readonly startingInventory = new Map<string, number>()
   private filledUsd = 0
   private seq = 0
   private stopping = false
@@ -349,23 +353,38 @@ export class MakerProbe {
   async run(): Promise<ReturnType<MakerProbe['summary']>> {
     const { cfg, d } = this
     try {
-      if (cfg.live) await this.cancelLeftovers()
+      if (cfg.live) {
+        await this.cancelLeftovers()
+        await this.pollBooks()
+        await this.seedInventory()
+      }
       let lastSlow = Number.NEGATIVE_INFINITY
       let lastQuote = Number.NEGATIVE_INFINITY
       let lastStatus = this.startedAt
+      let errorSince: number | null = null
       const endAt = this.startedAt + cfg.durationMs
       while (!this.stopping) {
         const loopStart = d.now()
-        await this.pollBooks()
-        if (loopStart - lastSlow >= cfg.slowPollMs) {
-          lastSlow = loopStart
-          await this.pollPublicTrades()
-          if (cfg.live) await this.pollMyTrades()
-        }
-        const filledChanged = this.consumeFillFlag()
-        if (filledChanged || loopStart - lastQuote >= cfg.quoteEveryMs) {
-          lastQuote = loopStart
-          await this.maintainQuotes()
+        try {
+          await this.pollBooks()
+          if (loopStart - lastSlow >= cfg.slowPollMs) {
+            await this.pollPublicTrades()
+            if (cfg.live) await this.pollMyTrades()
+            lastSlow = loopStart
+          }
+          const filledChanged = this.consumeFillFlag()
+          if (filledChanged || loopStart - lastQuote >= cfg.quoteEveryMs) {
+            await this.maintainQuotes()
+            lastQuote = loopStart
+          }
+          errorSince = null
+        } catch (err) {
+          // Transient failures (timeouts, 5xx) skip this iteration; only a persistent streak stops the run.
+          const msg = err instanceof Error ? err.message : String(err)
+          errorSince ??= loopStart
+          const streak = d.now() - errorSince
+          d.log(`iteration error (streak ${(streak / 1000).toFixed(0)} s, continuing): ${msg}`)
+          if (streak >= cfg.maxErrorStreakMs) this.requestStop(`errors persisted ${(streak / 1000).toFixed(0)} s: ${msg}`)
         }
         if (loopStart - lastStatus >= cfg.statusEveryMs) {
           lastStatus = loopStart
@@ -583,10 +602,45 @@ export class MakerProbe {
     this.d.event({ type: 'cancel', clientOrderId: q.clientOrderId, symbol: q.symbol, side: q.side, at: q.closedAt })
   }
 
-  /** Orders we think are open but the exchange no longer lists were filled (or closed) — mark closed. */
+  /**
+   * Treat coins already held (e.g. left over from an interrupted run) as inventory to sell, capped at
+   * maxInventoryUsdPerPair per pair so the probe never touches more of the account than that.
+   */
+  private async seedInventory(): Promise<void> {
+    for (const p of this.cfg.pairs) {
+      const t = this.d.now()
+      const fair = this.fairAt(p, t)
+      if (fair === null) continue
+      const free = await this.d.ex.freeBalance(p.base)
+      const capQty = this.cfg.maxInventoryUsdPerPair / (fair * this.quoteUsd(p, t))
+      const seeded = floorTo(Math.min(free, capQty), p.qtyDecimals)
+      this.startingInventory.set(p.symbol, seeded)
+      if (seeded <= 0) continue
+      this.inventory.set(p.symbol, seeded)
+      this.d.log(`starting inventory ${p.symbol}: ${seeded} ${p.base} (free ${free}, cap $${this.cfg.maxInventoryUsdPerPair}) will be offered for sale`)
+      this.d.event({ type: 'seedInventory', symbol: p.symbol, qty: seeded, free })
+    }
+  }
+
+  /**
+   * Orders we think are open but the exchange no longer lists were filled (or closed): mark closed.
+   * Probe orders the exchange lists but we don't know (a placement that timed out but went through)
+   * are adopted, so their fills are attributed and they are re-priced/cancelled normally.
+   */
   private async reconcileOpen(): Promise<void> {
     for (const p of this.cfg.pairs) {
-      const listed = new Set((await this.d.ex.openOrders(p.symbol)).map((o) => o.clientOrderId))
+      const orders = await this.d.ex.openOrders(p.symbol)
+      const listed = new Set(orders.map((o) => o.clientOrderId))
+      for (const o of orders) {
+        if (!o.clientOrderId?.startsWith('probe') || this.open.has(o.clientOrderId)) continue
+        if (this.quotes.some((q) => q.clientOrderId === o.clientOrderId)) continue // already closed by us
+        const fair = this.fairAt(p, this.d.now()) ?? o.price
+        const q: Quote = { clientOrderId: o.clientOrderId, orderId: o.orderId, symbol: p.symbol, side: o.side, price: o.price, qty: o.origQty, fairAtPlace: fair, placedAt: this.d.now() }
+        this.quotes.push(q)
+        this.open.set(q.clientOrderId, q)
+        this.d.log(`adopted unknown probe order ${o.clientOrderId} (${o.side} ${o.origQty} @ ${o.price})`)
+        this.d.event({ type: 'adopted', ...q })
+      }
       for (const q of [...this.open.values()]) {
         if (q.symbol !== p.symbol || listed.has(q.clientOrderId)) continue
         q.closedAt = this.d.now()
@@ -683,6 +737,7 @@ export class MakerProbe {
         meanMarkout: { '2s': mean(fillStats.map((f) => f.markout2s)), '10s': mean(fillStats.map((f) => f.markout10s)), '60s': mean(fillStats.map((f) => f.markout60s)) },
         commissions: fillStats.map((f) => `${f.commission} ${f.commissionAsset}`),
         allMaker: fills.every((f) => f.isMaker),
+        startingInventoryBase: this.startingInventory.get(p.symbol) ?? 0,
         inventoryBase: this.inventory.get(p.symbol) ?? 0,
         publicPrints: this.publicTrades.get(p.symbol)!.size,
       }
@@ -695,6 +750,8 @@ export class MakerProbe {
     const weightedNet = ourUsd > 0 ? perPair.reduce((s, x) => s + (x.meanNetEdgeBps ?? 0) * x.ourFilledUsd, 0) / ourUsd : null
     // Capacity projection: eligible flow per day × interception × mean net edge (independent of our tiny size).
     const projectedUsdPerDay = hours > 0 && interception !== null && weightedNet !== null ? (eligibleUsd / hours) * 24 * (interception / 100) * (weightedNet / 1e4) : null
+    // Only a run that reached its planned end (or the filled-notional cap) yields a valid verdict.
+    const complete = this.stopReason === 'duration elapsed' || this.stopReason.startsWith('cumulative filled')
     const kill: string[] = []
     if (totalFills < 10) kill.push(`fills ${totalFills} < 10`)
     if (interception === null || interception < 10) kill.push(`interception ${interception === null ? 'n/a' : interception.toFixed(1) + '%'} < 10%`)
@@ -709,7 +766,10 @@ export class MakerProbe {
       config: { ...this.cfg, pairs: this.cfg.pairs.map((p) => p.symbol) },
       totals: { fills: totalFills, ourFilledUsd: ourUsd, eligiblePrintUsd: eligibleUsd, interceptionPct: interception, meanNetEdgeBps: weightedNet, projectedUsdPerDay },
       perPair,
-      verdict: this.cfg.live ? (kill.length ? `KILL: ${kill.join('; ')}` : 'CONTINUE: all pre-registered thresholds met') : 'dry run (no verdict)',
+      complete,
+      verdict: !this.cfg.live
+        ? 'dry run (no verdict)'
+        : `${complete ? '' : `INCOMPLETE (stopped: ${this.stopReason || 'still running'}) — not a valid verdict; `}${kill.length ? `KILL: ${kill.join('; ')}` : 'CONTINUE: all pre-registered thresholds met'}`,
     }
   }
 }

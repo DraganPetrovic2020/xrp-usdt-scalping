@@ -70,6 +70,9 @@ class FakeExchange implements ProbeExchange {
   trades: (MyTrade & { symbol: string })[] = []
   signedCalls = 0
   failMyTrades = false
+  balances: Record<string, number> = {}
+  /** The next placement registers the order but throws, like a timeout after the exchange accepted it. */
+  placeTimesOutButLands = false
   private oid = 1
 
   async bookTop(s: string) {
@@ -85,6 +88,10 @@ class FakeExchange implements ProbeExchange {
     const orderId = String(this.oid++)
     this.placed.push(r)
     this.open.set(r.clientOrderId, { orderId, clientOrderId: r.clientOrderId, side: r.side, price: Number(r.price), origQty: Number(r.quantity), symbol: r.symbol })
+    if (this.placeTimesOutButLands) {
+      this.placeTimesOutButLands = false
+      throw new Error('The operation was aborted due to timeout')
+    }
     return { orderId }
   }
   async cancel(_s: string, id: string) {
@@ -101,14 +108,15 @@ class FakeExchange implements ProbeExchange {
     if (this.failMyTrades) throw new Error('boom')
     return this.trades.filter((t) => t.symbol === s)
   }
-  async freeBalance() {
+  async freeBalance(asset: string) {
     this.signedCalls++
-    return 1
+    return this.balances[asset] ?? 0
   }
   /** Simulate the exchange filling an open order completely. */
   fill(clientOrderId: string, commission = 0) {
     const o = this.open.get(clientOrderId)!
     this.open.delete(clientOrderId)
+    this.balances.BNB = (this.balances.BNB ?? 0) + (o.side === 'BUY' ? o.origQty : -o.origQty) - commission
     this.trades.push({ id: `t${this.trades.length}`, orderId: o.orderId, symbol: o.symbol, time: clock.t, price: o.price, qty: o.origQty, isBuyer: o.side === 'BUY', isMaker: true, commission, commissionAsset: 'BNB' })
   }
 }
@@ -184,18 +192,59 @@ describe('MakerProbe', () => {
     expect(ex.placed.filter((p) => p.side === 'BUY')).toHaveLength(4)
   })
 
-  it('cancels and verifies on error', async () => {
+  it('a transient error (like the 10:08 timeout) is skipped and the run completes', async () => {
     clock.t = 1_760_000_000_000
     const ex = new FakeExchange()
-    const { probe, logs } = makeProbe(ex, { durationMs: 600_000 }, {
+    const { probe, logs } = makeProbe(ex, { durationMs: 120_000 }, {
+      onSleep: (t) => {
+        const el = t - 1_760_000_000_000
+        ex.failMyTrades = el > 15_000 && el < 40_000 // ~25 s outage
+      },
+    })
+    const s = await probe.run()
+    expect(s.stopReason).toBe('duration elapsed')
+    expect(s.complete).toBe(true)
+    expect(logs.some((l) => l.startsWith('iteration error'))).toBe(true)
+    expect(s.verdict).not.toMatch(/INCOMPLETE/)
+  })
+
+  it('a persistent error stops after the streak limit, cleans up, and is marked INCOMPLETE', async () => {
+    clock.t = 1_760_000_000_000
+    const ex = new FakeExchange()
+    const { probe, logs } = makeProbe(ex, { durationMs: 3_600_000, maxErrorStreakMs: 180_000 }, {
       onSleep: (t) => {
         if (t - 1_760_000_000_000 > 15_000) ex.failMyTrades = true
       },
     })
     const s = await probe.run()
-    expect(s.stopReason).toMatch(/^error: boom/)
+    expect(s.stopReason).toMatch(/^errors persisted 18\d s: boom/)
+    expect(s.complete).toBe(false)
+    expect(s.verdict).toMatch(/^INCOMPLETE \(stopped: errors persisted/)
     expect(ex.open.size).toBe(0)
     expect(logs).toContain('cleanup: no probe orders remain open')
+  })
+
+  it('offers coins already held for sale at start, capped at $6 per pair', async () => {
+    clock.t = 1_760_000_000_000
+    const ex = new FakeExchange()
+    ex.balances.BNB = 1 // far more than the cap: only ~$6 worth may be touched
+    const { probe, logs } = makeProbe(ex, { durationMs: 5_000 })
+    const s = await probe.run()
+    // $6 / 742.05 → 0.0080 BNB (floored to 4 decimals)
+    expect(s.perPair[0]!.startingInventoryBase).toBe(0.008)
+    expect(ex.placed.find((p) => p.side === 'SELL')).toMatchObject({ quantity: '0.0080', price: '743.17' })
+    expect(ex.placed.some((p) => p.side === 'BUY')).toBe(false) // inventory already at the cap
+    expect(logs.some((l) => l.startsWith('starting inventory BNBUSD1: 0.008 BNB'))).toBe(true)
+  })
+
+  it('adopts an order whose placement timed out but reached the exchange', async () => {
+    clock.t = 1_760_000_000_000
+    const ex = new FakeExchange()
+    ex.placeTimesOutButLands = true
+    const { probe, logs } = makeProbe(ex, { durationMs: 70_000 })
+    await probe.run()
+    expect(logs.some((l) => l.startsWith('adopted unknown probe order'))).toBe(true)
+    expect(ex.open.size).toBe(0) // the adopted order is cancelled at cleanup like any other
   })
 
   it('never places anything but LIMIT_MAKER (the only order call hard-codes it)', async () => {
