@@ -1,6 +1,6 @@
 // Derived from upstream/PushDataV3ApiWrapper.proto (see README.md for the pinned commit).
 //
-// Identical message name and field numbers, but the `body` oneof keeps only the two
+// Identical message name and field numbers, but the `body` oneof keeps only the
 // bodies this bot consumes. Frames carrying any other body (e.g. publicIncreaseDepths=302)
 // still decode: protobufjs skips unknown fields, leaving `body` unset.
 //
@@ -10,6 +10,7 @@ syntax = "proto3";
 
 import "PublicAggreDepthsV3Api.proto";
 import "PublicAggreDealsV3Api.proto";
+import "PublicAggreBookTickerV3Api.proto";
 
 message PushDataV3ApiWrapper {
 
@@ -18,6 +19,7 @@ message PushDataV3ApiWrapper {
   oneof body {
     PublicAggreDepthsV3Api publicAggreDepths = 313;
     PublicAggreDealsV3Api publicAggreDeals = 314;
+    PublicAggreBookTickerV3Api publicAggreBookTicker = 315;
   }
 
   optional string symbol = 3;

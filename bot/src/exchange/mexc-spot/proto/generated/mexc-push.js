@@ -16,11 +16,12 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
      * @property {string|null} [channel] PushDataV3ApiWrapper channel
      * @property {PublicAggreDepthsV3Api.$Properties|null} [publicAggreDepths] PushDataV3ApiWrapper publicAggreDepths
      * @property {PublicAggreDealsV3Api.$Properties|null} [publicAggreDeals] PushDataV3ApiWrapper publicAggreDeals
+     * @property {PublicAggreBookTickerV3Api.$Properties|null} [publicAggreBookTicker] PushDataV3ApiWrapper publicAggreBookTicker
      * @property {string|null} [symbol] PushDataV3ApiWrapper symbol
      * @property {string|null} [symbolId] PushDataV3ApiWrapper symbolId
      * @property {number|null} [createTime] PushDataV3ApiWrapper createTime
      * @property {number|null} [sendTime] PushDataV3ApiWrapper sendTime
-     * @property {"publicAggreDepths"|"publicAggreDeals"} [body] PushDataV3ApiWrapper body
+     * @property {"publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker"} [body] PushDataV3ApiWrapper body
      * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
      */
 
@@ -38,13 +39,14 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
      *   channel?: string|null;
      *   publicAggreDepths?: PublicAggreDepthsV3Api.$Shape|null;
      *   publicAggreDeals?: PublicAggreDealsV3Api.$Shape|null;
+     *   publicAggreBookTicker?: PublicAggreBookTickerV3Api.$Shape|null;
      *   symbol?: string|null;
      *   symbolId?: string|null;
      *   createTime?: number|null;
      *   sendTime?: number|null;
      *   $unknowns?: Array.<Uint8Array>;
      * } & (
-     *   ({ body?: undefined; publicAggreDepths?: null; publicAggreDeals?: null }|{ body?: "publicAggreDepths"; publicAggreDepths: PublicAggreDepthsV3Api.$Shape; publicAggreDeals?: null }|{ body?: "publicAggreDeals"; publicAggreDepths?: null; publicAggreDeals: PublicAggreDealsV3Api.$Shape })
+     *   ({ body?: undefined; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDepths"; publicAggreDepths: PublicAggreDepthsV3Api.$Shape; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDeals"; publicAggreDepths?: null; publicAggreDeals: PublicAggreDealsV3Api.$Shape; publicAggreBookTicker?: null }|{ body?: "publicAggreBookTicker"; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker: PublicAggreBookTickerV3Api.$Shape })
      * )} PushDataV3ApiWrapper.$Shape
      */
 
@@ -88,6 +90,14 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
     PushDataV3ApiWrapper.prototype.publicAggreDeals = null;
 
     /**
+     * PushDataV3ApiWrapper publicAggreBookTicker.
+     * @member {PublicAggreBookTickerV3Api.$Properties|null|undefined} publicAggreBookTicker
+     * @memberof PushDataV3ApiWrapper
+     * @instance
+     */
+    PushDataV3ApiWrapper.prototype.publicAggreBookTicker = null;
+
+    /**
      * PushDataV3ApiWrapper symbol.
      * @member {string|null|undefined} symbol
      * @memberof PushDataV3ApiWrapper
@@ -124,12 +134,12 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
 
     /**
      * PushDataV3ApiWrapper body.
-     * @member {"publicAggreDepths"|"publicAggreDeals"|undefined} body
+     * @member {"publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker"|undefined} body
      * @memberof PushDataV3ApiWrapper
      * @instance
      */
     $Object.defineProperty(PushDataV3ApiWrapper.prototype, "body", {
-        get: $util.oneOfGetter($oneOfFields = ["publicAggreDepths", "publicAggreDeals"]),
+        get: $util.oneOfGetter($oneOfFields = ["publicAggreDepths", "publicAggreDeals", "publicAggreBookTicker"]),
         set: $util.oneOfSetter($oneOfFields)
     });
 
@@ -203,6 +213,8 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
             $root.PublicAggreDepthsV3Api.encode(message.publicAggreDepths, writer.uint32(/* id 313, wireType 2 =*/2506).fork(), _depth + 1).ldelim();
         if (message.publicAggreDeals != null && $Object.hasOwnProperty.call(message, "publicAggreDeals"))
             $root.PublicAggreDealsV3Api.encode(message.publicAggreDeals, writer.uint32(/* id 314, wireType 2 =*/2514).fork(), _depth + 1).ldelim();
+        if (message.publicAggreBookTicker != null && $Object.hasOwnProperty.call(message, "publicAggreBookTicker"))
+            $root.PublicAggreBookTickerV3Api.encode(message.publicAggreBookTicker, writer.uint32(/* id 315, wireType 2 =*/2522).fork(), _depth + 1).ldelim();
         if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
             for (let i = 0; i < message.$unknowns.length; ++i)
                 writer.raw(message.$unknowns[i]);
@@ -268,6 +280,13 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
                         break;
                     message.publicAggreDeals = $root.PublicAggreDealsV3Api.decode(reader, reader.uint32(), $undefined, _depth + 1, message.publicAggreDeals);
                     message.body = "publicAggreDeals";
+                    continue;
+                }
+            case 315: {
+                    if (wireType !== 2)
+                        break;
+                    message.publicAggreBookTicker = $root.PublicAggreBookTickerV3Api.decode(reader, reader.uint32(), $undefined, _depth + 1, message.publicAggreBookTicker);
+                    message.body = "publicAggreBookTicker";
                     continue;
                 }
             case 3: {
@@ -352,6 +371,16 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
                     return "publicAggreDeals." + error;
             }
         }
+        if (message.publicAggreBookTicker != null && $Object.hasOwnProperty.call(message, "publicAggreBookTicker")) {
+            if (properties.body === 1)
+                return "body: multiple values";
+            properties.body = 1;
+            {
+                let error = $root.PublicAggreBookTickerV3Api.verify(message.publicAggreBookTicker, _depth + 1);
+                if (error)
+                    return "publicAggreBookTicker." + error;
+            }
+        }
         if (message.symbol != null && $Object.hasOwnProperty.call(message, "symbol")) {
             properties._symbol = 1;
             if (!$util.isString(message.symbol))
@@ -405,6 +434,11 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
             if (!$util.isObject(object.publicAggreDeals))
                 throw $TypeError(".PushDataV3ApiWrapper.publicAggreDeals: object expected");
             message.publicAggreDeals = $root.PublicAggreDealsV3Api.fromObject(object.publicAggreDeals, _depth + 1);
+        }
+        if (object.publicAggreBookTicker != null) {
+            if (!$util.isObject(object.publicAggreBookTicker))
+                throw $TypeError(".PushDataV3ApiWrapper.publicAggreBookTicker: object expected");
+            message.publicAggreBookTicker = $root.PublicAggreBookTickerV3Api.fromObject(object.publicAggreBookTicker, _depth + 1);
         }
         if (object.symbol != null)
             message.symbol = $String(object.symbol);
@@ -479,6 +513,11 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
             object.publicAggreDeals = $root.PublicAggreDealsV3Api.toObject(message.publicAggreDeals, options, _depth + 1);
             if (options.oneofs)
                 object.body = "publicAggreDeals";
+        }
+        if (message.publicAggreBookTicker != null && $Object.hasOwnProperty.call(message, "publicAggreBookTicker")) {
+            object.publicAggreBookTicker = $root.PublicAggreBookTickerV3Api.toObject(message.publicAggreBookTicker, options, _depth + 1);
+            if (options.oneofs)
+                object.body = "publicAggreBookTicker";
         }
         return object;
     };
@@ -1831,6 +1870,400 @@ export const PublicAggreDealsV3ApiItem = $root.PublicAggreDealsV3ApiItem = (() =
     };
 
     return PublicAggreDealsV3ApiItem;
+})();
+
+export const PublicAggreBookTickerV3Api = $root.PublicAggreBookTickerV3Api = (() => {
+
+    /**
+     * Properties of a PublicAggreBookTickerV3Api.
+     * @typedef {Object} PublicAggreBookTickerV3Api.$Properties
+     * @property {string|null} [bidPrice] PublicAggreBookTickerV3Api bidPrice
+     * @property {string|null} [bidQuantity] PublicAggreBookTickerV3Api bidQuantity
+     * @property {string|null} [askPrice] PublicAggreBookTickerV3Api askPrice
+     * @property {string|null} [askQuantity] PublicAggreBookTickerV3Api askQuantity
+     * @property {string|null} [version] PublicAggreBookTickerV3Api version
+     * @property {number|null} [lastOrderCreateTime] PublicAggreBookTickerV3Api lastOrderCreateTime
+     * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+     */
+
+    /**
+     * Properties of a PublicAggreBookTickerV3Api.
+     * @exports IPublicAggreBookTickerV3Api
+     * @interface IPublicAggreBookTickerV3Api
+     * @augments PublicAggreBookTickerV3Api.$Properties
+     * @deprecated Use PublicAggreBookTickerV3Api.$Properties instead.
+     */
+
+    /**
+     * Shape of a PublicAggreBookTickerV3Api.
+     * @typedef {PublicAggreBookTickerV3Api.$Properties} PublicAggreBookTickerV3Api.$Shape
+     */
+
+    /**
+     * Constructs a new PublicAggreBookTickerV3Api.
+     * @exports PublicAggreBookTickerV3Api
+     * @classdesc Represents a PublicAggreBookTickerV3Api.
+     * @constructor
+     * @param {PublicAggreBookTickerV3Api.$Properties=} [properties] Properties to set
+     * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+     */
+    const PublicAggreBookTickerV3Api = function (properties) {
+        if (properties)
+            for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                    this[keys[i]] = properties[keys[i]];
+    };
+
+    /**
+     * PublicAggreBookTickerV3Api bidPrice.
+     * @member {string} bidPrice
+     * @memberof PublicAggreBookTickerV3Api
+     * @instance
+     */
+    PublicAggreBookTickerV3Api.prototype.bidPrice = "";
+
+    /**
+     * PublicAggreBookTickerV3Api bidQuantity.
+     * @member {string} bidQuantity
+     * @memberof PublicAggreBookTickerV3Api
+     * @instance
+     */
+    PublicAggreBookTickerV3Api.prototype.bidQuantity = "";
+
+    /**
+     * PublicAggreBookTickerV3Api askPrice.
+     * @member {string} askPrice
+     * @memberof PublicAggreBookTickerV3Api
+     * @instance
+     */
+    PublicAggreBookTickerV3Api.prototype.askPrice = "";
+
+    /**
+     * PublicAggreBookTickerV3Api askQuantity.
+     * @member {string} askQuantity
+     * @memberof PublicAggreBookTickerV3Api
+     * @instance
+     */
+    PublicAggreBookTickerV3Api.prototype.askQuantity = "";
+
+    /**
+     * PublicAggreBookTickerV3Api version.
+     * @member {string} version
+     * @memberof PublicAggreBookTickerV3Api
+     * @instance
+     */
+    PublicAggreBookTickerV3Api.prototype.version = "";
+
+    /**
+     * PublicAggreBookTickerV3Api lastOrderCreateTime.
+     * @member {number} lastOrderCreateTime
+     * @memberof PublicAggreBookTickerV3Api
+     * @instance
+     */
+    PublicAggreBookTickerV3Api.prototype.lastOrderCreateTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+    /**
+     * Creates a new PublicAggreBookTickerV3Api instance using the specified properties.
+     * @function create
+     * @memberof PublicAggreBookTickerV3Api
+     * @static
+     * @param {PublicAggreBookTickerV3Api.$Properties=} [properties] Properties to set
+     * @returns {PublicAggreBookTickerV3Api} PublicAggreBookTickerV3Api instance
+     * @type {{
+     *   (properties: PublicAggreBookTickerV3Api.$Shape): PublicAggreBookTickerV3Api & PublicAggreBookTickerV3Api.$Shape;
+     *   (properties?: PublicAggreBookTickerV3Api.$Properties): PublicAggreBookTickerV3Api;
+     * }}
+     */
+    PublicAggreBookTickerV3Api.create = function(properties) {
+        return new PublicAggreBookTickerV3Api(properties);
+    };
+
+    /**
+     * Encodes the specified PublicAggreBookTickerV3Api message. Does not implicitly {@link PublicAggreBookTickerV3Api.verify|verify} messages.
+     * @function encode
+     * @memberof PublicAggreBookTickerV3Api
+     * @static
+     * @param {PublicAggreBookTickerV3Api.$Properties} message PublicAggreBookTickerV3Api message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    PublicAggreBookTickerV3Api.encode = function (message, writer, _depth) {
+        if (!writer)
+            writer = $Writer.create();
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $util.recursionLimit)
+            throw $Error("max depth exceeded");
+        if (message.bidPrice != null && $Object.hasOwnProperty.call(message, "bidPrice") && message.bidPrice !== "")
+            writer.uint32(/* id 1, wireType 2 =*/10).string(message.bidPrice);
+        if (message.bidQuantity != null && $Object.hasOwnProperty.call(message, "bidQuantity") && message.bidQuantity !== "")
+            writer.uint32(/* id 2, wireType 2 =*/18).string(message.bidQuantity);
+        if (message.askPrice != null && $Object.hasOwnProperty.call(message, "askPrice") && message.askPrice !== "")
+            writer.uint32(/* id 3, wireType 2 =*/26).string(message.askPrice);
+        if (message.askQuantity != null && $Object.hasOwnProperty.call(message, "askQuantity") && message.askQuantity !== "")
+            writer.uint32(/* id 4, wireType 2 =*/34).string(message.askQuantity);
+        if (message.version != null && $Object.hasOwnProperty.call(message, "version") && message.version !== "")
+            writer.uint32(/* id 5, wireType 2 =*/42).string(message.version);
+        if (message.lastOrderCreateTime != null && $Object.hasOwnProperty.call(message, "lastOrderCreateTime") && (typeof message.lastOrderCreateTime === "object" ? message.lastOrderCreateTime.low || message.lastOrderCreateTime.high : message.lastOrderCreateTime !== 0))
+            writer.uint32(/* id 6, wireType 0 =*/48).int64(message.lastOrderCreateTime);
+        if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+            for (let i = 0; i < message.$unknowns.length; ++i)
+                writer.raw(message.$unknowns[i]);
+        return writer;
+    };
+
+    /**
+     * Decodes a PublicAggreBookTickerV3Api message from the specified reader or buffer.
+     * @function decode
+     * @memberof PublicAggreBookTickerV3Api
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @param {number} [length] Message length if known beforehand
+     * @returns {PublicAggreBookTickerV3Api & PublicAggreBookTickerV3Api.$Shape} PublicAggreBookTickerV3Api
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    PublicAggreBookTickerV3Api.decode = function (reader, length, _end, _depth, _target) {
+        if (!(reader instanceof $Reader))
+            reader = $Reader.create(reader);
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $Reader.recursionLimit)
+            throw $Error("max depth exceeded");
+        let end, message, value;
+        if (length === $undefined)
+            end = reader.len;
+        else {
+            end = reader.pos + length;
+            if (end > reader.len)
+                throw $RangeError("index out of range");
+            length = reader.len;
+            reader.len = end;
+        }
+        message = _target || new $root.PublicAggreBookTickerV3Api();
+        while (reader.pos < end) {
+            let start = reader.pos;
+            let tag = reader.tag();
+            if (tag === _end) {
+                _end = $undefined;
+                break;
+            }
+            let wireType = tag & 7;
+            switch (tag >>>= 3) {
+            case 1: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.bidPrice = value;
+                    else
+                        delete message.bidPrice;
+                    continue;
+                }
+            case 2: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.bidQuantity = value;
+                    else
+                        delete message.bidQuantity;
+                    continue;
+                }
+            case 3: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.askPrice = value;
+                    else
+                        delete message.askPrice;
+                    continue;
+                }
+            case 4: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.askQuantity = value;
+                    else
+                        delete message.askQuantity;
+                    continue;
+                }
+            case 5: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.version = value;
+                    else
+                        delete message.version;
+                    continue;
+                }
+            case 6: {
+                    if (wireType !== 0)
+                        break;
+                    if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                        message.lastOrderCreateTime = value;
+                    else
+                        delete message.lastOrderCreateTime;
+                    continue;
+                }
+            }
+            reader.skipType(wireType, _depth, tag);
+            if (!reader.discardUnknown) {
+                $util.makeProp(message, "$unknowns", false);
+                (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+            }
+        }
+        if (length !== $undefined) {
+            if (reader.pos !== end)
+                throw $RangeError("index out of range");
+            reader.len = length;
+        }
+        if (_end !== $undefined)
+            throw $Error("missing end group");
+        return message;
+    };
+
+    /**
+     * Verifies a PublicAggreBookTickerV3Api message.
+     * @function verify
+     * @memberof PublicAggreBookTickerV3Api
+     * @static
+     * @param {Object.<string,*>} message Plain object to verify
+     * @returns {string|null} `null` if valid, otherwise the reason why it is not
+     */
+    PublicAggreBookTickerV3Api.verify = function (message, _depth) {
+        if (typeof message !== "object" || message === null)
+            return "object expected";
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $util.recursionLimit)
+            return "max depth exceeded";
+        if (message.bidPrice != null && $Object.hasOwnProperty.call(message, "bidPrice"))
+            if (!$util.isString(message.bidPrice))
+                return "bidPrice: string expected";
+        if (message.bidQuantity != null && $Object.hasOwnProperty.call(message, "bidQuantity"))
+            if (!$util.isString(message.bidQuantity))
+                return "bidQuantity: string expected";
+        if (message.askPrice != null && $Object.hasOwnProperty.call(message, "askPrice"))
+            if (!$util.isString(message.askPrice))
+                return "askPrice: string expected";
+        if (message.askQuantity != null && $Object.hasOwnProperty.call(message, "askQuantity"))
+            if (!$util.isString(message.askQuantity))
+                return "askQuantity: string expected";
+        if (message.version != null && $Object.hasOwnProperty.call(message, "version"))
+            if (!$util.isString(message.version))
+                return "version: string expected";
+        if (message.lastOrderCreateTime != null && $Object.hasOwnProperty.call(message, "lastOrderCreateTime"))
+            if (!$util.isInteger(message.lastOrderCreateTime) && !(message.lastOrderCreateTime && $util.isInteger(message.lastOrderCreateTime.low) && $util.isInteger(message.lastOrderCreateTime.high)))
+                return "lastOrderCreateTime: integer|Long expected";
+        return null;
+    };
+
+    /**
+     * Creates a PublicAggreBookTickerV3Api message from a plain object. Also converts values to their respective internal types.
+     * @function fromObject
+     * @memberof PublicAggreBookTickerV3Api
+     * @static
+     * @param {Object.<string,*>} object Plain object
+     * @returns {PublicAggreBookTickerV3Api} PublicAggreBookTickerV3Api
+     */
+    PublicAggreBookTickerV3Api.fromObject = function (object, _depth) {
+        if (object instanceof $root.PublicAggreBookTickerV3Api)
+            return object;
+        if (!$util.isObject(object))
+            throw $TypeError(".PublicAggreBookTickerV3Api: object expected");
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $util.recursionLimit)
+            throw $Error("max depth exceeded");
+        let message = new $root.PublicAggreBookTickerV3Api();
+        if (object.bidPrice != null)
+            if (typeof object.bidPrice !== "string" || object.bidPrice.length)
+                message.bidPrice = $String(object.bidPrice);
+        if (object.bidQuantity != null)
+            if (typeof object.bidQuantity !== "string" || object.bidQuantity.length)
+                message.bidQuantity = $String(object.bidQuantity);
+        if (object.askPrice != null)
+            if (typeof object.askPrice !== "string" || object.askPrice.length)
+                message.askPrice = $String(object.askPrice);
+        if (object.askQuantity != null)
+            if (typeof object.askQuantity !== "string" || object.askQuantity.length)
+                message.askQuantity = $String(object.askQuantity);
+        if (object.version != null)
+            if (typeof object.version !== "string" || object.version.length)
+                message.version = $String(object.version);
+        if (object.lastOrderCreateTime != null)
+            if (typeof object.lastOrderCreateTime === "object" ? object.lastOrderCreateTime.low || object.lastOrderCreateTime.high : $Number(object.lastOrderCreateTime) !== 0)
+                if ($util.Long)
+                    message.lastOrderCreateTime = $util.Long.fromValue(object.lastOrderCreateTime, false);
+                else if (typeof object.lastOrderCreateTime === "string")
+                    message.lastOrderCreateTime = $parseInt(object.lastOrderCreateTime, 10);
+                else if (typeof object.lastOrderCreateTime === "number")
+                    message.lastOrderCreateTime = object.lastOrderCreateTime;
+                else if (typeof object.lastOrderCreateTime === "object")
+                    message.lastOrderCreateTime = new $util.LongBits(object.lastOrderCreateTime.low >>> 0, object.lastOrderCreateTime.high >>> 0).toNumber();
+        return message;
+    };
+
+    /**
+     * Creates a plain object from a PublicAggreBookTickerV3Api message. Also converts values to other types if specified.
+     * @function toObject
+     * @memberof PublicAggreBookTickerV3Api
+     * @static
+     * @param {PublicAggreBookTickerV3Api} message PublicAggreBookTickerV3Api
+     * @param {$protobuf.IConversionOptions} [options] Conversion options
+     * @returns {Object.<string,*>} Plain object
+     */
+    PublicAggreBookTickerV3Api.toObject = function (message, options, _depth) {
+        if (!options)
+            options = {};
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $util.recursionLimit)
+            throw $Error("max depth exceeded");
+        let object = {};
+        if (options.defaults) {
+            object.bidPrice = "";
+            object.bidQuantity = "";
+            object.askPrice = "";
+            object.askQuantity = "";
+            object.version = "";
+            if ($util.Long) {
+                let long = new $util.Long(0, 0, false);
+                object.lastOrderCreateTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
+            } else
+                object.lastOrderCreateTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+        }
+        if (message.bidPrice != null && $Object.hasOwnProperty.call(message, "bidPrice"))
+            object.bidPrice = message.bidPrice;
+        if (message.bidQuantity != null && $Object.hasOwnProperty.call(message, "bidQuantity"))
+            object.bidQuantity = message.bidQuantity;
+        if (message.askPrice != null && $Object.hasOwnProperty.call(message, "askPrice"))
+            object.askPrice = message.askPrice;
+        if (message.askQuantity != null && $Object.hasOwnProperty.call(message, "askQuantity"))
+            object.askQuantity = message.askQuantity;
+        if (message.version != null && $Object.hasOwnProperty.call(message, "version"))
+            object.version = message.version;
+        if (message.lastOrderCreateTime != null && $Object.hasOwnProperty.call(message, "lastOrderCreateTime"))
+            if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
+                object.lastOrderCreateTime = typeof message.lastOrderCreateTime === "number" ? $BigInt(message.lastOrderCreateTime) : $util.Long.fromBits(message.lastOrderCreateTime.low >>> 0, message.lastOrderCreateTime.high >>> 0, false).toBigInt();
+            else if (typeof message.lastOrderCreateTime === "number")
+                object.lastOrderCreateTime = options.longs === $String ? $String(message.lastOrderCreateTime) : message.lastOrderCreateTime;
+            else
+                object.lastOrderCreateTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastOrderCreateTime) : options.longs === $Number ? new $util.LongBits(message.lastOrderCreateTime.low >>> 0, message.lastOrderCreateTime.high >>> 0).toNumber() : message.lastOrderCreateTime;
+        return object;
+    };
+
+    /**
+     * Converts this PublicAggreBookTickerV3Api to JSON.
+     * @function toJSON
+     * @memberof PublicAggreBookTickerV3Api
+     * @instance
+     * @returns {Object.<string,*>} JSON object
+     */
+    PublicAggreBookTickerV3Api.prototype.toJSON = function() {
+        return PublicAggreBookTickerV3Api.toObject(this, $protobuf.util.toJSONOptions);
+    };
+
+    return PublicAggreBookTickerV3Api;
 })();
 
 export {

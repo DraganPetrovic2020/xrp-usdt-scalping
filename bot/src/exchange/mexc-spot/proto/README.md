@@ -30,13 +30,14 @@ on a machine with `core.autocrlf=true` rewrites line endings.
 ## What we generate
 
 Only the types the bot consumes, via [`PushDataV3ApiWrapper.subset.proto`](PushDataV3ApiWrapper.subset.proto):
-the upstream wrapper with the same message name and field numbers, but with only two
-`body` oneof variants kept:
+the upstream wrapper with the same message name and field numbers, but with only the
+`body` oneof variants this bot uses:
 
 | Field | Message | Channel |
 |---|---|---|
 | 313 | `PublicAggreDepthsV3Api` | `spot@public.aggre.depth.v3.api.pb@(100ms\|10ms)@<SYMBOL>` |
 | 314 | `PublicAggreDealsV3Api` | `spot@public.aggre.deals.v3.api.pb@(100ms\|10ms)@<SYMBOL>` |
+| 315 | `PublicAggreBookTickerV3Api` | `spot@public.aggre.bookTicker.v3.api.pb@(100ms\|10ms)@<SYMBOL>` |
 
 Frames carrying any other body still decode: protobufjs skips unknown fields
 (`Reader.discardUnknown` defaults to `true` in protobufjs 8), and [`decode.ts`](decode.ts)

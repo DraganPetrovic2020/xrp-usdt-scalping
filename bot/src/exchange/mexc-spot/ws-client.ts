@@ -116,6 +116,12 @@ export function mexcSpotChannels(symbol: string, interval: '100ms' | '10ms'): st
   return [`spot@public.aggre.depth.v3.api.pb@${interval}@${symbol}`, `spot@public.aggre.deals.v3.api.pb@${interval}@${symbol}`]
 }
 
+export const mexcBookTickerChannel = (symbol: string, interval: '100ms' | '10ms' = '100ms') =>
+  `spot@public.aggre.bookTicker.v3.api.pb@${interval}@${symbol}`
+
+export const mexcDealsChannel = (symbol: string, interval: '100ms' | '10ms' = '100ms') =>
+  `spot@public.aggre.deals.v3.api.pb@${interval}@${symbol}`
+
 export { backoffDelay }
 
 /* ---------------- Connection ---------------- */

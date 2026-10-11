@@ -157,6 +157,31 @@ describe('decodePush — fixture frames', () => {
   })
 })
 
+describe('decodePush — aggregated book ticker (body 315)', () => {
+  const CH = 'spot@public.aggre.bookTicker.v3.api.pb@100ms@SOLUSD1'
+
+  it('decodes best bid/ask as Dec and the version as bigint', () => {
+    const p = decodePush(
+      encodeUpstream({
+        channel: CH,
+        symbol: 'SOLUSD1',
+        sendTime: '1760000000500',
+        publicAggreBookTicker: { bidPrice: '110.24', bidQuantity: '0.20', askPrice: '111.10', askQuantity: '0.02', version: '987654321', lastOrderCreateTime: '1760000000400' },
+      }),
+    )
+    expect(p).toMatchObject({ channel: CH, symbol: 'SOLUSD1', sendTime: 1_760_000_000_500 })
+    expect(p.body.kind).toBe('aggreBookTicker')
+    if (p.body.kind !== 'aggreBookTicker') return
+    expect([p.body.bidPrice, p.body.bidQty, p.body.askPrice, p.body.askQty].map(toWire)).toEqual(['110.24', '0.2', '111.1', '0.02'])
+    expect(p.body.version).toBe(987654321n)
+  })
+
+  it('rejects a non-decimal price', () => {
+    const frame = encodeUpstream({ channel: CH, publicAggreBookTicker: { bidPrice: 'x', bidQuantity: '1', askPrice: '2', askQuantity: '1' } })
+    expect(() => decodePush(frame)).toThrow(DecodeError)
+  })
+})
+
 describe('decodePush — unknown fields', () => {
   it('ignores unknown fields on a supported frame without changing decoded values', () => {
     const base = encodeUpstream({

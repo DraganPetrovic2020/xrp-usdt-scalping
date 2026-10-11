@@ -46,12 +46,23 @@ export interface AggreDealsBody {
   eventType: string
 }
 
+/** Best bid/ask, aggregated (spot@public.aggre.bookTicker.v3.api.pb@100ms@SYMBOL). */
+export interface AggreBookTickerBody {
+  kind: 'aggreBookTicker'
+  bidPrice: Dec
+  bidQty: Dec
+  askPrice: Dec
+  askQty: Dec
+  /** Book version, when the exchange provides one. */
+  version?: bigint
+}
+
 /** A body this bot does not generate code for (e.g. publicIncreaseDepths), or no body at all. */
 export interface UnsupportedBody {
   kind: 'unsupported'
 }
 
-export type PushBody = AggreDepthBody | AggreDealsBody | UnsupportedBody
+export type PushBody = AggreDepthBody | AggreDealsBody | AggreBookTickerBody | UnsupportedBody
 
 export interface DecodedPush {
   channel: string
@@ -116,6 +127,19 @@ function decodeBody(w: PushDataV3ApiWrapper): PushBody {
         deals: (d.deals ?? []).map(deal),
         eventType: d.eventType ?? '',
       }
+    }
+    case 'publicAggreBookTicker': {
+      const b = w.publicAggreBookTicker
+      if (!b) throw new DecodeError('publicAggreBookTicker body missing')
+      const out: AggreBookTickerBody = {
+        kind: 'aggreBookTicker',
+        bidPrice: dec(b.bidPrice ?? ''),
+        bidQty: dec(b.bidQuantity ?? ''),
+        askPrice: dec(b.askPrice ?? ''),
+        askQty: dec(b.askQuantity ?? ''),
+      }
+      if (b.version) out.version = version(b.version, 'version')
+      return out
     }
     default:
       return { kind: 'unsupported' }

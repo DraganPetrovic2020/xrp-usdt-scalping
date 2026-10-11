@@ -29,6 +29,9 @@ export class PushDataV3ApiWrapper {
     /** PushDataV3ApiWrapper publicAggreDeals. */
     publicAggreDeals?: (PublicAggreDealsV3Api.$Properties|null);
 
+    /** PushDataV3ApiWrapper publicAggreBookTicker. */
+    publicAggreBookTicker?: (PublicAggreBookTickerV3Api.$Properties|null);
+
     /** PushDataV3ApiWrapper symbol. */
     symbol?: (string|null);
 
@@ -42,7 +45,7 @@ export class PushDataV3ApiWrapper {
     sendTime?: (number|null);
 
     /** PushDataV3ApiWrapper body. */
-    body?: ("publicAggreDepths"|"publicAggreDeals");
+    body?: ("publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker");
 
     /**
      * Creates a new PushDataV3ApiWrapper instance using the specified properties.
@@ -113,6 +116,9 @@ export namespace PushDataV3ApiWrapper {
         /** PushDataV3ApiWrapper publicAggreDeals */
         publicAggreDeals?: (PublicAggreDealsV3Api.$Properties|null);
 
+        /** PushDataV3ApiWrapper publicAggreBookTicker */
+        publicAggreBookTicker?: (PublicAggreBookTickerV3Api.$Properties|null);
+
         /** PushDataV3ApiWrapper symbol */
         symbol?: (string|null);
 
@@ -126,7 +132,7 @@ export namespace PushDataV3ApiWrapper {
         sendTime?: (number|null);
 
         /** PushDataV3ApiWrapper body */
-        body?: ("publicAggreDepths"|"publicAggreDeals");
+        body?: ("publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker");
 
         /** Unknown fields preserved while decoding when enabled */
         $unknowns?: Uint8Array[];
@@ -137,13 +143,14 @@ export namespace PushDataV3ApiWrapper {
       channel?: string|null;
       publicAggreDepths?: PublicAggreDepthsV3Api.$Shape|null;
       publicAggreDeals?: PublicAggreDealsV3Api.$Shape|null;
+      publicAggreBookTicker?: PublicAggreBookTickerV3Api.$Shape|null;
       symbol?: string|null;
       symbolId?: string|null;
       createTime?: number|null;
       sendTime?: number|null;
       $unknowns?: Uint8Array[];
     } & (
-      ({ body?: undefined; publicAggreDepths?: null; publicAggreDeals?: null }|{ body?: "publicAggreDepths"; publicAggreDepths: PublicAggreDepthsV3Api.$Shape; publicAggreDeals?: null }|{ body?: "publicAggreDeals"; publicAggreDepths?: null; publicAggreDeals: PublicAggreDealsV3Api.$Shape })
+      ({ body?: undefined; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDepths"; publicAggreDepths: PublicAggreDepthsV3Api.$Shape; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDeals"; publicAggreDepths?: null; publicAggreDeals: PublicAggreDealsV3Api.$Shape; publicAggreBookTicker?: null }|{ body?: "publicAggreBookTicker"; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker: PublicAggreBookTickerV3Api.$Shape })
     );
 }
 
@@ -583,4 +590,127 @@ export namespace PublicAggreDealsV3ApiItem {
 
     /** Shape of a PublicAggreDealsV3ApiItem. */
     type $Shape = PublicAggreDealsV3ApiItem.$Properties;
+}
+
+/**
+ * Properties of a PublicAggreBookTickerV3Api.
+ * @deprecated Use PublicAggreBookTickerV3Api.$Properties instead.
+ */
+export interface IPublicAggreBookTickerV3Api extends PublicAggreBookTickerV3Api.$Properties {
+}
+
+/** Represents a PublicAggreBookTickerV3Api. */
+export class PublicAggreBookTickerV3Api {
+
+    /**
+     * Constructs a new PublicAggreBookTickerV3Api.
+     * @param [properties] Properties to set
+     */
+    constructor(properties?: PublicAggreBookTickerV3Api.$Properties);
+
+    /** Unknown fields preserved while decoding when enabled */
+    $unknowns?: Uint8Array[];
+
+    /** PublicAggreBookTickerV3Api bidPrice. */
+    bidPrice: string;
+
+    /** PublicAggreBookTickerV3Api bidQuantity. */
+    bidQuantity: string;
+
+    /** PublicAggreBookTickerV3Api askPrice. */
+    askPrice: string;
+
+    /** PublicAggreBookTickerV3Api askQuantity. */
+    askQuantity: string;
+
+    /** PublicAggreBookTickerV3Api version. */
+    version: string;
+
+    /** PublicAggreBookTickerV3Api lastOrderCreateTime. */
+    lastOrderCreateTime: number;
+
+    /**
+     * Creates a new PublicAggreBookTickerV3Api instance using the specified properties.
+     * @param [properties] Properties to set
+     * @returns PublicAggreBookTickerV3Api instance
+     */
+    static create(properties: PublicAggreBookTickerV3Api.$Shape): PublicAggreBookTickerV3Api & PublicAggreBookTickerV3Api.$Shape;
+    static create(properties?: PublicAggreBookTickerV3Api.$Properties): PublicAggreBookTickerV3Api;
+
+    /**
+     * Encodes the specified PublicAggreBookTickerV3Api message. Does not implicitly {@link PublicAggreBookTickerV3Api.verify|verify} messages.
+     * @param message PublicAggreBookTickerV3Api message or plain object to encode
+     * @param [writer] Writer to encode to
+     * @returns Writer
+     */
+    static encode(message: PublicAggreBookTickerV3Api.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+    /**
+     * Decodes a PublicAggreBookTickerV3Api message from the specified reader or buffer.
+     * @param reader Reader or buffer to decode from
+     * @param [length] Message length if known beforehand
+     * @returns {PublicAggreBookTickerV3Api & PublicAggreBookTickerV3Api.$Shape} PublicAggreBookTickerV3Api
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): PublicAggreBookTickerV3Api & PublicAggreBookTickerV3Api.$Shape;
+
+    /**
+     * Verifies a PublicAggreBookTickerV3Api message.
+     * @param message Plain object to verify
+     * @returns `null` if valid, otherwise the reason why it is not
+     */
+    static verify(message: { [k: string]: any }): (string|null);
+
+    /**
+     * Creates a PublicAggreBookTickerV3Api message from a plain object. Also converts values to their respective internal types.
+     * @param object Plain object
+     * @returns PublicAggreBookTickerV3Api
+     */
+    static fromObject(object: { [k: string]: any }): PublicAggreBookTickerV3Api;
+
+    /**
+     * Creates a plain object from a PublicAggreBookTickerV3Api message. Also converts values to other types if specified.
+     * @param message PublicAggreBookTickerV3Api
+     * @param [options] Conversion options
+     * @returns Plain object
+     */
+    static toObject(message: PublicAggreBookTickerV3Api, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+    /**
+     * Converts this PublicAggreBookTickerV3Api to JSON.
+     * @returns JSON object
+     */
+    toJSON(): { [k: string]: any };
+}
+
+export namespace PublicAggreBookTickerV3Api {
+
+    /** Properties of a PublicAggreBookTickerV3Api. */
+    interface $Properties {
+
+        /** PublicAggreBookTickerV3Api bidPrice */
+        bidPrice?: (string|null);
+
+        /** PublicAggreBookTickerV3Api bidQuantity */
+        bidQuantity?: (string|null);
+
+        /** PublicAggreBookTickerV3Api askPrice */
+        askPrice?: (string|null);
+
+        /** PublicAggreBookTickerV3Api askQuantity */
+        askQuantity?: (string|null);
+
+        /** PublicAggreBookTickerV3Api version */
+        version?: (string|null);
+
+        /** PublicAggreBookTickerV3Api lastOrderCreateTime */
+        lastOrderCreateTime?: (number|null);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+    }
+
+    /** Shape of a PublicAggreBookTickerV3Api. */
+    type $Shape = PublicAggreBookTickerV3Api.$Properties;
 }
