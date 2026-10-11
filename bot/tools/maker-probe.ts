@@ -151,6 +151,8 @@ export interface ProbeExchange {
   openOrders(symbol: string): Promise<OpenOrder[]>
   myTrades(symbol: string, startTime: number): Promise<MyTrade[]>
   freeBalance(asset: string): Promise<number>
+  /** All free balances from one account call (optional; v2 uses it to keep account calls rare). */
+  freeBalances?(): Promise<Record<string, number>>
 }
 
 const n = (x: unknown) => (typeof x === 'number' ? x : Number(x))
@@ -205,6 +207,10 @@ export function mexcExchange(fetchFn: typeof fetch, signed: SignedClient | null)
     async freeBalance(asset) {
       const acc = await need().request<{ balances: { asset: string; free: string }[] }>('GET', '/api/v3/account')
       return n(acc.balances.find((b) => b.asset === asset)?.free ?? 0)
+    },
+    async freeBalances() {
+      const acc = await need().request<{ balances: { asset: string; free: string }[] }>('GET', '/api/v3/account')
+      return Object.fromEntries(acc.balances.map((b) => [b.asset, n(b.free)]))
     },
   }
 }

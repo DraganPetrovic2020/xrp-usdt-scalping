@@ -10,8 +10,11 @@ class FakeEx implements ProbeExchange {
   cancelled: string[] = []
   open = new Map<string, OpenOrder & { symbol: string }>()
   trades: (MyTrade & { symbol: string })[] = []
-  balances: Record<string, number> = {}
+  balances: Record<string, number> = { USD1: 1000 }
   signed = 0
+  accountCalls = 0
+  /** Reject every placement with this message (e.g. MEXC's "Insufficient position"). */
+  rejectWith: string | null = null
   private oid = 1
   async bookTop(): Promise<BookTop> {
     return { bid: 110.4, ask: 110.42 }
@@ -22,6 +25,7 @@ class FakeEx implements ProbeExchange {
   async placeLimitMaker(r: PlaceReq) {
     this.signed++
     this.placed.push(r)
+    if (this.rejectWith) throw new Error(`POST /api/v3/order: HTTP 400 ${this.rejectWith}`)
     const orderId = String(this.oid++)
     this.open.set(r.clientOrderId, { orderId, clientOrderId: r.clientOrderId, side: r.side, price: Number(r.price), origQty: Number(r.quantity), symbol: r.symbol })
     return { orderId }
@@ -41,7 +45,13 @@ class FakeEx implements ProbeExchange {
   }
   async freeBalance(a: string) {
     this.signed++
+    this.accountCalls++
     return this.balances[a] ?? 0
+  }
+  async freeBalances() {
+    this.signed++
+    this.accountCalls++
+    return { ...this.balances }
   }
 }
 
@@ -179,6 +189,39 @@ describe('maker probe v2', () => {
     await engine.shutdown()
     expect(ex.open.size).toBe(0)
     expect(logs).toContain('cleanup: no probe orders remain open')
+  })
+
+  it('skips a buy without sending it when the free quote balance cannot cover it', async () => {
+    const { engine, ex, feed, clock, logs } = setup()
+    ex.balances = { USD1: 0.5 } // a $2 buy needs ~1.10 USD1 at 0.01 SOL
+    for (let i = 0; i < 30; i++) {
+      feed(110.41)
+      await engine.tick()
+      clock.t += 1_000
+    }
+    await engine.flush()
+    expect(ex.placed).toEqual([])
+    expect(logs.filter((l) => l.startsWith('skip BUY SOLUSD1: free USD1 0.5'))).toHaveLength(1) // logged once per minute, not every second
+    expect(ex.accountCalls).toBeLessThanOrEqual(4) // one snapshot per 10 s
+  })
+
+  it('backs off 60 s after an "insufficient" rejection instead of retrying every second', async () => {
+    const { engine, ex, feed, clock } = setup()
+    ex.rejectWith = 'Insufficient position'
+    for (let i = 0; i < 59; i++) {
+      feed(110.41)
+      await engine.tick()
+      await engine.flush()
+      clock.t += 1_000
+    }
+    expect(ex.placed).toHaveLength(1) // one attempt, then 60 s of silence
+    for (let i = 0; i < 3; i++) {
+      feed(110.41)
+      await engine.tick()
+      await engine.flush()
+      clock.t += 1_000
+    }
+    expect(ex.placed).toHaveLength(2) // retried once the back-off expired
   })
 
   it('re-cancels an order we closed locally that the exchange still lists', async () => {

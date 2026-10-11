@@ -152,7 +152,11 @@ export class MakerProbeV2 {
   private readonly recentOrders = new Map<string, Order[]>()
   private readonly eligibleUsd = new Map<string, number>()
   private readonly lastFillT = new Map<string, number>()
-  private readonly balanceCache = new Map<string, { free: number; t: number }>()
+  /** One snapshot of all free balances; refreshed after 10 s, or (at most once per second) when marked dirty. */
+  private balances: { t: number; free: Record<string, number>; dirty: boolean } | null = null
+  /** No placement on this pair|side before this time (after a rejection). */
+  private readonly backoffUntil = new Map<string, number>()
+  private readonly lastSkipLog = new Map<string, number>()
   private filledUsd = 0
   private seq = 0
   private lastMyTrades = Number.NEGATIVE_INFINITY
@@ -406,6 +410,7 @@ export class MakerProbeV2 {
   private close(o: Order): void {
     o.state = 'closed'
     o.closedAt = this.d.now()
+    this.markBalancesDirty() // funds released (cancel) or converted (fill)
     this.d.event({ type: 'closed', clientOrderId: o.clientOrderId, symbol: o.symbol, side: o.side, reason: o.cancelReason ?? 'exchange', at: o.closedAt })
   }
 
@@ -430,7 +435,8 @@ export class MakerProbeV2 {
       const qUsd = this.quoteUsd(p.symbol)
       const inv = this.inventory.get(p.symbol) ?? 0
       const has = (side: Side) => this.liveOrders().some((o) => o.symbol === p.symbol && o.side === side)
-      const throttled = (side: Side) => t - (this.lastPlace.get(`${p.symbol}|${side}`) ?? Number.NEGATIVE_INFINITY) < this.cfg.placeThrottleMs
+      const throttled = (side: Side) =>
+        t - (this.lastPlace.get(`${p.symbol}|${side}`) ?? Number.NEGATIVE_INFINITY) < this.cfg.placeThrottleMs || t < (this.backoffUntil.get(`${p.symbol}|${side}`) ?? 0)
 
       // BUY
       if (!has('BUY') && !throttled('BUY') && inv * fair * qUsd + this.cfg.orderUsd <= this.cfg.maxInventoryUsdPerPair) {
@@ -439,7 +445,10 @@ export class MakerProbeV2 {
         const qty = floorTo(this.cfg.orderUsd / qUsd / price, p.qtyDecimals)
         const usd = price * qty * qUsd
         if (qty > 0 && price * qty >= p.minNotional && edgeBps('BUY', price, fair) >= this.cfg.cancelEdgeBps && this.openBuyUsd() + usd <= this.cfg.maxOpenBuyUsd) {
-          this.place(p, 'BUY', price, qty, fair, t)
+          // Only send the order if the free quote balance covers it (no API call wasted on a sure rejection).
+          const freeQuote = this.d.ex ? await this.freeBalance(p.quote, t) : Number.POSITIVE_INFINITY
+          if (freeQuote >= price * qty * 1.001) this.place(p, 'BUY', price, qty, fair, t)
+          else this.logSkip(p.symbol, t, `skip BUY ${p.symbol}: free ${p.quote} ${freeQuote} < ${(price * qty).toFixed(4)}`)
         }
       }
       // SELL whatever inventory we hold (limited by the free balance when live).
@@ -453,13 +462,31 @@ export class MakerProbeV2 {
     }
   }
 
-  /** Free balance with a 10 s cache (each lookup is a full account call); invalidated on fills. */
+  /**
+   * Free balance from a shared snapshot of ALL balances (one account call). Refreshed when older than 10 s,
+   * or when marked dirty (we placed/closed a buy, got a fill or a rejection) — but at most once per second,
+   * which keeps account calls well inside MEXC's request-weight budget.
+   */
   private async freeBalance(asset: string, t: number): Promise<number> {
-    const c = this.balanceCache.get(asset)
-    if (c && t - c.t < 10_000) return c.free
-    const free = await this.d.ex!.freeBalance(asset)
-    this.balanceCache.set(asset, { free, t })
-    return free
+    const b = this.balances
+    const stale = !b || t - b.t >= 10_000 || (b.dirty && t - b.t >= 1_000)
+    if (stale) {
+      const ex = this.d.ex!
+      const free = ex.freeBalances ? await ex.freeBalances() : { [asset]: await ex.freeBalance(asset) }
+      this.balances = { t, free, dirty: false }
+    }
+    return this.balances!.free[asset] ?? 0
+  }
+
+  private markBalancesDirty(): void {
+    if (this.balances) this.balances.dirty = true
+  }
+
+  /** Log a skipped placement at most once per minute per pair (no log spam). */
+  private logSkip(symbol: string, t: number, msg: string): void {
+    if (t - (this.lastSkipLog.get(symbol) ?? Number.NEGATIVE_INFINITY) < 60_000) return
+    this.lastSkipLog.set(symbol, t)
+    this.d.log(msg)
   }
 
   private place(p: V2Pair, side: Side, price: number, qty: number, fair: number, t: number): void {
@@ -491,6 +518,7 @@ export class MakerProbeV2 {
           o.orderId = orderId
           o.state = 'open'
           o.openAt = this.d.now()
+          this.markBalancesDirty() // funds are now locked in this order
           this.d.event({ type: 'place', ...req, orderId, fair, edgeBps: edge, at: o.openAt })
           // A cancel requested while placing, or a fair move during placement, applies now.
           if (o.cancelReason) this.cancel(o, o.cancelReason)
@@ -503,8 +531,12 @@ export class MakerProbeV2 {
           // A timed-out placement may still have reached the exchange; reconcile() adopts it.
           o.state = 'closed'
           o.closedAt = this.d.now()
+          // Back off this pair/side: 60 s after a balance rejection, 10 s after anything else.
+          const insufficient = /insufficient/i.test(String(err))
+          this.backoffUntil.set(`${p.symbol}|${side}`, this.d.now() + (insufficient ? 60_000 : 10_000))
+          this.markBalancesDirty()
           this.d.event({ type: 'placeRejected', ...req, error: String(err) })
-          this.d.log(`place rejected ${side} ${p.symbol} @ ${req.price}: ${String(err)}`)
+          this.d.log(`place rejected ${side} ${p.symbol} @ ${req.price} (backing off ${insufficient ? 60 : 10} s): ${String(err)}`)
         },
       ),
     )
@@ -573,7 +605,7 @@ export class MakerProbeV2 {
         }
         this.fills.set(tr.id, rec)
         this.lastFillT.set(p.symbol, Math.max(this.lastFillT.get(p.symbol) ?? 0, tLocal))
-        this.balanceCache.delete(p.base)
+        this.markBalancesDirty()
         this.inventory.set(p.symbol, (this.inventory.get(p.symbol) ?? 0) + sign * tr.qty - (tr.commissionAsset === p.base ? tr.commission : 0))
         this.filledUsd += rec.usd
         this.d.event({ type: 'fill', ...rec })
