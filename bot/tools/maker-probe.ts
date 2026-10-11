@@ -97,7 +97,7 @@ export class SignedClient {
   }
 }
 
-async function publicGet<T>(fetchFn: typeof fetch, p: string): Promise<T> {
+export async function publicGet<T>(fetchFn: typeof fetch, p: string): Promise<T> {
   const res = await fetchFn(BASE_URL + p, { signal: AbortSignal.timeout(10_000) })
   if (!res.ok) throw new Error(`GET ${p}: HTTP ${res.status}`)
   return (await res.json()) as T
