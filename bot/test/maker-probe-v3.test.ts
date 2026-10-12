@@ -310,8 +310,8 @@ describe('maker probe v3 - stablecoin rebalancing', () => {
     const { ex, run } = setup()
     ex.balances = { USD1: 1.7, USDC: 10, XRP: 10, USDT: 10 }
     await run(1)
-    // USD1 $1.70 < $2.50 -> target $4: buy 2.3 / 1.00021 = 2.29 USD1
-    expect(ex.converts).toEqual([expect.objectContaining({ symbol: 'USD1USDT', side: 'BUY', quantity: '2.29' })])
+    // USD1 $1.70 < $2.50 -> target $4.50: buy 2.8 / 1.00021 = 2.79 USD1
+    expect(ex.converts).toEqual([expect.objectContaining({ symbol: 'USD1USDT', side: 'BUY', quantity: '2.79' })])
   })
 
   it('refills USDT by selling the richest stablecoin', async () => {
@@ -330,7 +330,7 @@ describe('maker probe v3 - stablecoin rebalancing', () => {
     await run(5)
     expect(ex.converts).toHaveLength(2)
     expect(ex.converts[1]).toMatchObject({ symbol: 'USD1USDT', side: 'BUY' })
-    expect(ex.balances.USD1).toBeGreaterThan(3.9)
+    expect(ex.balances.USD1).toBeGreaterThan(4.4)
   })
 
   it('does nothing when every stablecoin is above its floor, and counts resting bids as held', async () => {
@@ -427,5 +427,51 @@ describe('maker probe v3 - stopping rule', () => {
     await roundTrip(h, 1)
     await roundTrip(h, 2)
     expect(h.engine.stopping).toBe(false)
+  })
+})
+
+describe('maker probe v3 - funding check and hedge-failure streak', () => {
+  it('refuses to start with less XRP than three $2 sell quotes, and says how much to buy', async () => {
+    const { ex, engine } = setup()
+    ex.balances = { USD1: 10, USDC: 10, XRP: 2.3, USDT: 10 }
+    await engine.start()
+    // 3 x $2 / 1.3714 x 1.01 = 4.42 XRP
+    expect(engine.stopReason).toMatch(/not enough XRP: have 2\.30, need >= 4\.42 .* buy 2\.17 XRP on XRPUSDT/)
+  })
+
+  it('starts with enough XRP and logs the funding', async () => {
+    const { ex, engine, logs } = setup()
+    ex.balances = { USD1: 4.5, USDC: 4.5, XRP: 4.5, USDT: 5.5 }
+    await engine.start()
+    expect(engine.stopping).toBe(false)
+    expect(logs.some((l) => /^funding: XRP 4\.50 \(need >= 4\.42\), USDT 5\.50, USD1 4\.50, USDC 4\.50$/.test(l))).toBe(true)
+  })
+
+  it('only a streak of hedge failures stops the run; a filled hedge resets it', async () => {
+    const { ex, engine, run, fill, logs } = setup()
+    await run(1)
+    const failures = () => logs.filter((l) => l.startsWith('HEDGE FAILED')).length
+    /** Fill our resting bid on `symbol` while every hedge times out unseen, until `n` failures in total. */
+    const failTo = async (symbol: string, n: number) => {
+      ex.hedgeMode = 'timeout'
+      ex.status = null // unknown to the exchange -> failure, then a retry
+      const buy = ex.placed.find((p) => p.symbol === symbol && p.side === 'BUY')!
+      engine.onOwnFill(fill({ symbol, orderId: ex.open.get(buy.clientOrderId)!.orderId, tradeId: symbol, side: 'BUY', price: Number(buy.price), qty: Number(buy.quantity) }))
+      await engine.flush()
+      for (let i = 0; i < 60 && failures() < n; i++) await run(1)
+    }
+    const fillLastHedge = async () => {
+      const h = ex.hedgesSent.at(-1)!
+      engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: `h-${h.clientOrderId}`, tradeId: h.clientOrderId, clientOrderId: h.clientOrderId, side: 'SELL', price: 1.3713, qty: Number(h.quantity), isMaker: false }))
+      await engine.flush()
+    }
+    await failTo('XRPUSD1', 2)
+    await fillLastHedge() // the third attempt goes through
+    expect(engine.stopping).toBe(false)
+    await failTo('XRPUSDC', 4) // two more: 4 in total, but only 2 in a row
+    expect(engine.stopping).toBe(false)
+    expect(engine.summary().totals.hedgeFailures).toBe(4)
+    await failTo('XRPUSDC', 5) // the third in a row stops the run
+    expect(engine.stopReason).toMatch(/hedge failed 3 times in a row/)
   })
 })

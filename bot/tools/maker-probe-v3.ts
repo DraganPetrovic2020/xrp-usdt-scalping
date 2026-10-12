@@ -4,6 +4,9 @@
  *
  *   pnpm --filter @xrp/bot maker-probe-v3            # dry run: paper fills from public prints, paper hedges
  *   pnpm --filter @xrp/bot maker-probe-v3 --live     # real quotes + real MARKET hedges on XRPUSDT
+ *   cd bot && node --import tsx tools/maker-probe-v3.ts --live   # LIVE on Windows: no .cmd launcher, so Ctrl+C
+ *                                                                # reaches the probe and cleanup runs
+ *   Stop cleanly at any time: create the file bot/data/STOP (or press Ctrl+C ONCE in a plain-node run).
  *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
@@ -36,7 +39,7 @@
  *
  * Writes bot/data/probes-v3/<UTC timestamp>/{events.ndjson, session.log, summary.json}.
  */
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -167,6 +170,8 @@ export interface V3Config {
   rebalanceMaxDepegBps: number
   rebalanceMaxSpreadBps: number
   rebalanceMaxFailures: number
+  /** Refuse to start with less XRP than this many sell quotes' worth (one per pair + one spare for hedge timing). */
+  minXrpQuotes: number
 }
 
 export const DEFAULT_V3: V3Config = {
@@ -198,7 +203,7 @@ export const DEFAULT_V3: V3Config = {
   rebalance: true,
   rebalanceEveryMs: 30_000,
   rebalanceLowUsd: 2.5,
-  rebalanceTargetUsd: 4,
+  rebalanceTargetUsd: 4.5,
   usdtLowUsd: 4.5,
   usdtTargetUsd: 5.5,
   rebalanceMaxOrderUsd: 6,
@@ -206,6 +211,7 @@ export const DEFAULT_V3: V3Config = {
   rebalanceMaxDepegBps: 50,
   rebalanceMaxSpreadBps: 5,
   rebalanceMaxFailures: 3,
+  minXrpQuotes: 3,
 }
 
 export const V3_PAIRS = ['XRPUSD1', 'XRPUSDC']
@@ -341,6 +347,8 @@ export class MakerProbeV3 {
   /** Exchange time of the latest quote fill (paper hedges are stamped no earlier than this). */
   private lastQuoteFillExchTime = 0
   private hedgeFailures = 0
+  /** Failures since the last hedge fill: only a streak stops the run (a one-off "Oversold" retry is normal). */
+  private hedgeFailStreak = 0
   private exposureOverSince: number | null = null
   private exposureBlocked = false
   private exposureBreaches = 0
@@ -537,6 +545,7 @@ export class MakerProbeV3 {
     // Hedge fill?
     if (f.symbol === this.hedge.symbol && h) {
       h.executed += f.qty
+      this.hedgeFailStreak = 0
       this.exposureXrp += signed
       this.pendingHedgeXrp -= signed
       if (h.executed >= h.qty - 1e-9) h.state = 'done'
@@ -682,11 +691,12 @@ export class MakerProbeV3 {
     const remaining = h.qty - h.executed
     this.pendingHedgeXrp -= h.side === 'SELL' ? -remaining : remaining
     this.hedgeFailures++
-    this.d.log(`HEDGE FAILED ${h.side} ${h.qty} (${this.hedgeFailures}/${this.cfg.hedgeMaxRetries}): ${why}`)
+    this.hedgeFailStreak++
+    this.d.log(`HEDGE FAILED ${h.side} ${h.qty} (${this.hedgeFailStreak}/${this.cfg.hedgeMaxRetries} in a row): ${why}`)
     this.d.event({ type: 'hedgeFailed', clientOrderId: h.clientOrderId, why })
-    if (this.hedgeFailures >= this.cfg.hedgeMaxRetries) {
+    if (this.hedgeFailStreak >= this.cfg.hedgeMaxRetries) {
       this.cancelAllQuotes('hedge failing')
-      this.requestStop(`hedge failed ${this.hedgeFailures} times: ${why}`)
+      this.requestStop(`hedge failed ${this.hedgeFailStreak} times in a row: ${why}`)
     }
   }
 
@@ -728,6 +738,25 @@ export class MakerProbeV3 {
         this.d.log(`cancelling leftover ${o.clientOrderId} on ${sym}`)
         await ex.cancel(sym, o.clientOrderId)
       }
+    }
+    await this.checkFunding()
+  }
+
+  /** Before any quote: enough XRP for every sell quote plus a spare, and report the stablecoins. */
+  private async checkFunding(): Promise<void> {
+    const ex = this.d.ex!
+    const top = await this.d.marketPublic.bookTop(this.hedge.symbol)
+    const xrpUsd = mid(top)
+    const free = ex.freeBalances ? await ex.freeBalances() : { XRP: await ex.freeBalance('XRP') }
+    const xrp = free.XRP ?? 0
+    const needXrp = Math.ceil(((this.cfg.minXrpQuotes * this.cfg.orderUsd) / xrpUsd) * 1.01 * 100) / 100
+    const stables = ['USDT', ...this.pairs.map((p) => p.quote)].map((a) => `${a} ${(free[a] ?? 0).toFixed(2)}`).join(', ')
+    this.d.log(`funding: XRP ${xrp.toFixed(2)} (need >= ${needXrp.toFixed(2)}), ${stables}`)
+    if (xrp < needXrp) {
+      this.requestStop(
+        `not enough XRP: have ${xrp.toFixed(2)}, need >= ${needXrp.toFixed(2)} (${this.cfg.minXrpQuotes} sell quotes of $${this.cfg.orderUsd}) - ` +
+          `buy ${(needXrp - xrp + 0.05).toFixed(2)} XRP on ${this.hedge.symbol} and start again`,
+      )
     }
   }
 
@@ -1258,6 +1287,20 @@ const fmtS = (x: number | null) => (x === null || !Number.isFinite(x) ? 'n/a' : 
 
 const BOT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CLOCK_RESYNC_MS = 5 * 60_000
+/** A clock sample is only as good as rtt/2: during network trouble keep the previous offset. */
+const CLOCK_MAX_RTT_MS = 300
+const STOP_FILE = path.join(BOT_ROOT, 'data', 'STOP')
+
+/** Best of three samples (lowest round trip). */
+async function sampleServerOffset(fetchFn: typeof fetch): Promise<{ offsetMs: number; rttMs: number }> {
+  let best: { offsetMs: number; rttMs: number } | null = null
+  for (let i = 0; i < 3; i++) {
+    const m = await measureServerOffset(fetchFn)
+    if (!best || m.rttMs < best.rttMs) best = m
+    if (m.rttMs <= 120) break
+  }
+  return best!
+}
 const LISTEN_KEY_KEEPALIVE_MS = 30 * 60_000
 
 async function loadHedgeSpec(fetchFn: typeof fetch): Promise<HedgeSpec> {
@@ -1313,7 +1356,7 @@ async function main(): Promise<void> {
   const pairs = await loadPairs(fetch, V3_PAIRS)
   const hedge = await loadHedgeSpec(fetch)
   if (cfg.rebalance) await checkRebalanceSymbols(fetch)
-  const { offsetMs: serverOffsetMs, rttMs } = await measureServerOffset(fetch)
+  const { offsetMs: serverOffsetMs, rttMs } = await sampleServerOffset(fetch)
   let signed: SignedClient | null = null
   let ex: V3Exchange | null = null
   if (cfg.live) {
@@ -1382,6 +1425,12 @@ async function main(): Promise<void> {
   }
   process.on('SIGINT', () => onSignal('SIGINT'))
   process.on('SIGTERM', () => onSignal('SIGTERM'))
+  // Windows sends SIGHUP when the console window is closed (~10 s before it kills the process).
+  process.on('SIGHUP', () => onSignal('SIGHUP'))
+  if (existsSync(STOP_FILE)) {
+    rmSync(STOP_FILE)
+    log(`removed a stale stop file ${STOP_FILE}`)
+  }
 
   const writeSummary = () => writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(engine.summary(), null, 2)}\n`)
   log(
@@ -1395,6 +1444,7 @@ async function main(): Promise<void> {
       : 'rebalancing OFF (--no-rebalance)',
   )
   log(`clock offset vs MEXC ${serverOffsetMs.toFixed(0)} ms (rtt ${rttMs.toFixed(0)} ms)`)
+  log(`to stop cleanly: create ${STOP_FILE} (or press Ctrl+C once when run with plain node)`)
   try {
     await engine.start()
     if (engine.stopping) throw new Error(engine.stopReason)
@@ -1405,6 +1455,11 @@ async function main(): Promise<void> {
     let lastKeepAlive = Date.now()
     while (!engine.stopping) {
       await new Promise((r) => setTimeout(r, 1_000))
+      if (existsSync(STOP_FILE)) {
+        rmSync(STOP_FILE)
+        engine.requestStop('stop file')
+        break
+      }
       await engine.tick()
       if (Date.now() - lastSummary >= cfg.statusEveryMs) {
         lastSummary = Date.now()
@@ -1421,11 +1476,15 @@ async function main(): Promise<void> {
       if (engine.consumeResyncRequest() || Date.now() - lastClockSync >= CLOCK_RESYNC_MS) {
         lastClockSync = Date.now()
         try {
-          const m = await measureServerOffset(fetch)
+          const m = await sampleServerOffset(fetch)
           const prev = signed?.timeOffsetMs ?? serverOffsetMs
-          signed?.setTimeOffset(m.offsetMs)
-          engine.setServerOffset(m.offsetMs)
-          if (Math.abs(m.offsetMs - prev) >= 50) log(`clock re-sync: offset ${prev.toFixed(0)} → ${m.offsetMs.toFixed(0)} ms (rtt ${m.rttMs.toFixed(0)} ms)`)
+          if (m.rttMs > CLOCK_MAX_RTT_MS) {
+            log(`clock re-sync skipped: network slow (best rtt ${m.rttMs.toFixed(0)} ms > ${CLOCK_MAX_RTT_MS}); keeping offset ${prev.toFixed(0)} ms`)
+          } else {
+            signed?.setTimeOffset(m.offsetMs)
+            engine.setServerOffset(m.offsetMs)
+            if (Math.abs(m.offsetMs - prev) >= 50) log(`clock re-sync: offset ${prev.toFixed(0)} → ${m.offsetMs.toFixed(0)} ms (rtt ${m.rttMs.toFixed(0)} ms)`)
+          }
         } catch (err) {
           log(`clock re-sync failed (will retry): ${String(err)}`)
         }
