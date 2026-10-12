@@ -216,6 +216,17 @@ describe('maker probe v3 — hedging', () => {
     expect(engine.exposureXrp).toBeCloseTo(1.45, 9)
     expect(engine.summary().totals.duplicateFillsIgnored).toBe(1)
   })
+
+  it('dedupes a repeated PARTIAL fill by trade id (the size guard alone would let it through)', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    const buy = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    const oid = ex.open.get(buy.clientOrderId)!.orderId
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: oid, tradeId: '777', side: 'BUY', price: 1.3704, qty: 0.5 }))
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: oid, tradeId: '777', side: 'BUY', price: 1.3704, qty: 0.5, time: 1_760_000_000_007, source: 'rest' }))
+    expect(engine.exposureXrp).toBeCloseTo(0.5, 9)
+    expect(engine.summary().totals.fillsMissedByStream).toBe(0)
+  })
 })
 
 describe('maker probe v3 — kill switches', () => {

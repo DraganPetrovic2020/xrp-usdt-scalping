@@ -193,6 +193,8 @@ export interface OwnFill {
   symbol: string
   orderId: string
   clientOrderId?: string
+  /** Exchange trade id (stream tradeId / myTrades id); the primary dedup key when present. */
+  tradeId?: string
   side: Side
   price: number
   qty: number
@@ -434,7 +436,7 @@ export class MakerProbeV3 {
 
   /** Our fill (quote or hedge). Idempotent: the same fill from the stream and from myTrades is counted once. */
   onOwnFill(f: OwnFill): void {
-    const key = `${f.orderId}|${f.time}|${f.price}|${f.qty}`
+    const key = f.tradeId ? `${f.symbol}|t${f.tradeId}` : `${f.orderId}|${f.time}|${f.price}|${f.qty}`
     if (this.seenFills.has(key)) return
     const h = [...this.hedges.values()].find((x) => (x.orderId !== undefined && x.orderId === f.orderId) || (f.clientOrderId !== undefined && x.clientOrderId === f.clientOrderId))
     const q = [...this.quotes.values()].find((x) => (x.orderId !== undefined && x.orderId === f.orderId) || (f.clientOrderId !== undefined && x.clientOrderId === f.clientOrderId))
@@ -448,6 +450,7 @@ export class MakerProbeV3 {
     if (already + f.qty > size + 1e-9) {
       this.seenFills.add(key)
       this.duplicatesIgnored++
+      this.d.event({ type: 'duplicateFill', ...f, t: f.time - this.serverOffsetMs, alreadyFilled: already })
       this.d.log(`ignored fill on ${f.symbol} order ${f.orderId}: would exceed order size (${already} + ${f.qty} > ${size}) — duplicate`)
       return
     }
@@ -742,7 +745,7 @@ export class MakerProbeV3 {
       const from = (this.lastFillT.get(sym) ?? this.startedAt) + this.serverOffsetMs - 60_000
       const ts: MyTrade[] = await ex.myTrades(sym, from)
       for (const tr of ts) {
-        this.onOwnFill({ symbol: sym, orderId: tr.orderId, side: tr.isBuyer ? 'BUY' : 'SELL', price: tr.price, qty: tr.qty, fee: tr.commission, feeCurrency: tr.commissionAsset, isMaker: tr.isMaker, time: tr.time, source: 'rest' })
+        this.onOwnFill({ symbol: sym, orderId: tr.orderId, tradeId: tr.id, side: tr.isBuyer ? 'BUY' : 'SELL', price: tr.price, qty: tr.qty, fee: tr.commission, feeCurrency: tr.commissionAsset, isMaker: tr.isMaker, time: tr.time, source: 'rest' })
       }
     }
   }
@@ -1137,6 +1140,7 @@ async function main(): Promise<void> {
         symbol: push.symbol ?? '',
         orderId: b.orderId,
         clientOrderId: b.clientOrderId,
+        ...(b.tradeId ? { tradeId: b.tradeId } : {}),
         side: b.side === 'buy' ? 'BUY' : 'SELL',
         price: b.price.toNumber(),
         qty: b.qty.toNumber(),
