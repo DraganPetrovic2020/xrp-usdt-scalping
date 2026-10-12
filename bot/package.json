@@ -14,7 +14,8 @@
     "passive-fill-sim": "tsx tools/passive-fill-sim.ts",
     "screen-triangles": "tsx tools/screen-triangles.ts",
     "maker-probe": "tsx tools/maker-probe.ts",
-    "maker-probe-v2": "tsx tools/maker-probe-v2.ts"
+    "maker-probe-v2": "tsx tools/maker-probe-v2.ts",
+    "fee-check": "tsx tools/fee-check.ts"
   },
   "dependencies": {
     "@xrp/shared": "workspace:*",
