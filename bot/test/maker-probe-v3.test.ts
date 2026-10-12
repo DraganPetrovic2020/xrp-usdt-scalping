@@ -397,3 +397,35 @@ describe('maker probe v3 - stablecoin rebalancing', () => {
     expect(calls).toBe(0)
   })
 })
+
+describe('maker probe v3 - stopping rule', () => {
+  const roundTrip = async (h: ReturnType<typeof setup>, i: number) => {
+    const { ex, engine, run, fill } = h
+    const sym = i % 2 ? 'XRPUSD1' : 'XRPUSDC' // the filled quote is only replaced after the next reconcile
+    const buy = [...ex.open.values()].find((o) => o.symbol === sym && o.side === 'BUY')!
+    engine.onOwnFill(fill({ symbol: sym, orderId: buy.orderId, tradeId: `q${i}`, side: 'BUY', price: buy.price, qty: buy.origQty }))
+    ex.open.delete(buy.clientOrderId)
+    await engine.flush()
+    const hedge = ex.hedgesSent.at(-1)!
+    engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: `h${i}`, tradeId: `h${i}`, clientOrderId: hedge.clientOrderId, side: 'SELL', price: 1.3713, qty: Number(hedge.quantity), isMaker: false }))
+    await run(3)
+  }
+
+  it('stops as soon as the round-trip target is reached and counts that as a complete run', async () => {
+    const h = setup({ targetRoundTrips: 2 })
+    await h.run(1)
+    await roundTrip(h, 1)
+    expect(h.engine.stopping).toBe(false)
+    await roundTrip(h, 2)
+    expect(h.engine.stopReason).toBe('round-trip target reached (2)')
+    expect(h.engine.summary().complete).toBe(true)
+  })
+
+  it('targetRoundTrips: 0 runs the full duration', async () => {
+    const h = setup({ targetRoundTrips: 0 })
+    await h.run(1)
+    await roundTrip(h, 1)
+    await roundTrip(h, 2)
+    expect(h.engine.stopping).toBe(false)
+  })
+})

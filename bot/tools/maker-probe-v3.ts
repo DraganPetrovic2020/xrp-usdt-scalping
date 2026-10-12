@@ -4,7 +4,8 @@
  *
  *   pnpm --filter @xrp/bot maker-probe-v3            # dry run: paper fills from public prints, paper hedges
  *   pnpm --filter @xrp/bot maker-probe-v3 --live     # real quotes + real MARKET hedges on XRPUSDT
- *       [--hours 4] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5] [--no-rebalance]
+ *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5] [--no-rebalance]
+ *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
  * on XRPUSD1 / XRPUSDC can be hedged for ~0.8 bps (half-spreads) instead of ~5.5 bps.
@@ -151,6 +152,8 @@ export interface V3Config {
   statusEveryMs: number
   maxErrorStreakMs: number
   minRoundTrips: number
+  /** Stop as soon as this many hedged round trips are in (0 = run the full duration). durationMs is then only a cap. */
+  targetRoundTrips: number
   rebalance: boolean
   rebalanceEveryMs: number
   /** USD1 / USDC (free + locked in our bids) below this -> refill to rebalanceTargetUsd. */
@@ -191,6 +194,7 @@ export const DEFAULT_V3: V3Config = {
   statusEveryMs: 60_000,
   maxErrorStreakMs: 180_000,
   minRoundTrips: 30,
+  targetRoundTrips: 30,
   rebalance: true,
   rebalanceEveryMs: 30_000,
   rebalanceLowUsd: 2.5,
@@ -761,6 +765,7 @@ export class MakerProbeV3 {
     }
     if (this.realizedUsd < -this.cfg.lossLimitUsd) this.requestStop(`loss limit: realised ${this.realizedUsd.toFixed(4)} USD < −${this.cfg.lossLimitUsd}`)
     if (this.filledUsd >= this.cfg.maxFilledUsd) this.requestStop(`cumulative filled notional $${this.filledUsd.toFixed(2)} ≥ cap $${this.cfg.maxFilledUsd}`)
+    if (this.cfg.targetRoundTrips > 0 && this.roundTrips.length >= this.cfg.targetRoundTrips) this.requestStop(`round-trip target reached (${this.roundTrips.length})`)
     if (t - this.startedAt >= this.cfg.durationMs) this.requestStop('duration elapsed')
     if (t - this.lastStatus >= this.cfg.statusEveryMs) {
       this.lastStatus = t
@@ -1165,7 +1170,7 @@ export class MakerProbeV3 {
     const lat = [...this.cancelLatencies].sort((a, b) => a - b)
     const meanPnlBps = mean(rts.map((r) => r.pnlBps))
     const totalRtPnl = rts.reduce((s, r) => s + r.pnlUsd, 0)
-    const complete = this.stopReason === 'duration elapsed' || this.stopReason.startsWith('cumulative filled')
+    const complete = this.stopReason === 'duration elapsed' || this.stopReason.startsWith('round-trip target reached') || this.stopReason.startsWith('cumulative filled')
     const kill: string[] = []
     if (rts.length < this.cfg.minRoundTrips) kill.push(`round trips ${rts.length} < ${this.cfg.minRoundTrips}`)
     if (meanPnlBps === null || meanPnlBps <= 0) kill.push(`mean P&L ${meanPnlBps === null ? 'n/a' : meanPnlBps.toFixed(2)} bps ≤ 0`)
@@ -1282,6 +1287,7 @@ async function main(): Promise<void> {
       'margin-bps': { type: 'string' },
       'cancel-edge-bps': { type: 'string' },
       'no-rebalance': { type: 'boolean' },
+      'round-trips': { type: 'string' },
     },
   })
   const cfg: V3Config = {
@@ -1292,6 +1298,7 @@ async function main(): Promise<void> {
     marginBps: values['margin-bps'] ? Number(values['margin-bps']) : DEFAULT_V3.marginBps,
     cancelEdgeBps: values['cancel-edge-bps'] ? Number(values['cancel-edge-bps']) : DEFAULT_V3.cancelEdgeBps,
     rebalance: values['no-rebalance'] !== true,
+    targetRoundTrips: values['round-trips'] ? Number(values['round-trips']) : DEFAULT_V3.targetRoundTrips,
   }
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
   const dir = path.join(BOT_ROOT, 'data', 'probes-v3', `${stamp}${cfg.live ? '' : '-paper'}`)
@@ -1379,7 +1386,8 @@ async function main(): Promise<void> {
   const writeSummary = () => writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(engine.summary(), null, 2)}\n`)
   log(
     `maker probe v3 ${cfg.live ? 'LIVE' : 'PAPER'}: quotes ${pairs.map((p) => p.symbol).join(', ')}, hedge ${hedge.symbol} (MARKET); ` +
-      `$${cfg.orderUsd}/quote, margin ${cfg.marginBps} bps, cancel below ${cfg.cancelEdgeBps} bps; ${cfg.durationMs / 3_600_000} h → ${dir}`,
+      `$${cfg.orderUsd}/quote, margin ${cfg.marginBps} bps, cancel below ${cfg.cancelEdgeBps} bps; ` +
+      `${cfg.targetRoundTrips > 0 ? `until ${cfg.targetRoundTrips} round trips, at most ` : ''}${cfg.durationMs / 3_600_000} h → ${dir}`,
   )
   log(
     cfg.rebalance
