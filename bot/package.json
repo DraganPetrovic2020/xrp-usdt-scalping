@@ -16,7 +16,8 @@
     "maker-probe": "tsx tools/maker-probe.ts",
     "maker-probe-v2": "tsx tools/maker-probe-v2.ts",
     "fee-check": "tsx tools/fee-check.ts",
-    "maker-probe-v3": "tsx tools/maker-probe-v3.ts"
+    "maker-probe-v3": "tsx tools/maker-probe-v3.ts",
+    "funding-carry-backtest": "tsx tools/funding-carry-backtest.ts"
   },
   "dependencies": {
     "@xrp/shared": "workspace:*",
