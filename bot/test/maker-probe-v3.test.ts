@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { AccountFee } from '../tools/fee-check.js'
 import type { BookTop, MyTrade, OpenOrder, PlaceReq } from '../tools/maker-probe.js'
 import type { V2Pair } from '../tools/maker-probe-v2.js'
-import { DEFAULT_V3, MakerProbeV3, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
+import { SignedClient } from '../tools/maker-probe.js'
+import { DEFAULT_V3, MakerProbeV3, mexcV3Exchange, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
 
 const XRPUSD1: V2Pair = { symbol: 'XRPUSD1', base: 'XRP', quote: 'USD1', baseLeg: 'XRPUSDT', quoteLeg: 'USD1USDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
 const XRPUSDC: V2Pair = { symbol: 'XRPUSDC', base: 'XRP', quote: 'USDC', baseLeg: 'XRPUSDT', quoteLeg: 'USDCUSDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
@@ -18,6 +19,8 @@ class FakeV3 implements V3Exchange {
   balances: Record<string, number> = { USD1: 10, USDC: 10, XRP: 10, USDT: 10 }
   fees: Record<string, number> = {} // taker bps overrides
   hedgeMode: 'ok' | 'timeout' = 'ok'
+  converts: { symbol: string; side: string; quantity: string; clientOrderId: string }[] = []
+  convertMode: 'ok' | 'fail' = 'ok'
   status: { status: string; executedQty: number; orderId: string } | null = null
   signed = 0
   private oid = 1
@@ -39,6 +42,18 @@ class FakeV3 implements V3Exchange {
     this.hedgesSent.push(r)
     if (this.hedgeMode === 'timeout') throw new Error('The operation was aborted due to timeout')
     return { orderId: `h${this.oid++}` }
+  }
+  async placeConvertMarket(r: { symbol: string; side: 'BUY' | 'SELL'; quantity: string; clientOrderId: string }) {
+    this.signed++
+    this.converts.push(r)
+    if (this.convertMode === 'fail') throw new Error('HTTP 500 boom')
+    // Settle at par: good enough for the balance bookkeeping under test.
+    const stable = r.symbol.replace(/USDT$/, '')
+    const q = Number(r.quantity)
+    const sign = r.side === 'BUY' ? 1 : -1
+    this.balances[stable] = (this.balances[stable] ?? 0) + sign * q
+    this.balances.USDT = (this.balances.USDT ?? 0) - sign * q
+    return { orderId: `c${this.oid++}` }
   }
   async orderStatus() {
     this.signed++
@@ -275,14 +290,110 @@ describe('maker probe v3 — paper mode and safety', () => {
     expect(engine.summary().verdict).toBe('paper run (no verdict)')
   })
 
-  it('the only MARKET order in the tools is the hedge, hard-coded to XRPUSDT', () => {
+  it('MARKET orders exist only in v3: the hedge (XRPUSDT) and the allowlisted stablecoin conversions', () => {
     const dir = new URL('../tools/', import.meta.url)
     const hits = readdirSync(dir)
       .filter((f) => f.endsWith('.ts'))
       .flatMap((f) => (readFileSync(new URL(f, dir), 'utf8').match(/type: 'MARKET'/g) ?? []).map(() => f))
-    expect(hits).toEqual(['maker-probe-v3.ts'])
+    expect(hits).toEqual(['maker-probe-v3.ts', 'maker-probe-v3.ts'])
     const v3 = readFileSync(new URL('maker-probe-v3.ts', dir), 'utf8')
     expect(v3).toMatch(/symbol: HEDGE_SYMBOL,\s*side: r\.side,\s*type: 'MARKET'/)
     expect(v3).toMatch(/export const HEDGE_SYMBOL = 'XRPUSDT'/)
+    // The conversion order is guarded by the allowlist check right above it.
+    expect(v3).toMatch(/if \(!Object\.values\(REBALANCE_SYMBOLS\)\.includes\(r\.symbol\)\) throw[^\n]*\n\s*const res = await signed\.request[^\n]*\n\s*symbol: r\.symbol,\s*side: r\.side,\s*type: 'MARKET'/)
+    expect(v3).toMatch(/REBALANCE_SYMBOLS: Readonly<Record<string, string>> = \{ USD1: 'USD1USDT', USDC: 'USDCUSDT' \}/)
+  })
+})
+
+describe('maker probe v3 - stablecoin rebalancing', () => {
+  it('refills a low quote currency from USDT with a MARKET buy on its USDT pair', async () => {
+    const { ex, run } = setup()
+    ex.balances = { USD1: 1.7, USDC: 10, XRP: 10, USDT: 10 }
+    await run(1)
+    // USD1 $1.70 < $2.50 -> target $4: buy 2.3 / 1.00021 = 2.29 USD1
+    expect(ex.converts).toEqual([expect.objectContaining({ symbol: 'USD1USDT', side: 'BUY', quantity: '2.29' })])
+  })
+
+  it('refills USDT by selling the richest stablecoin', async () => {
+    const { ex, run } = setup()
+    ex.balances = { USD1: 10, USDC: 6, XRP: 10, USDT: 2 }
+    await run(1)
+    // USDT $2 < $4.50 -> target $5.50: $3.50 from USD1 (spare $6) -> sell floor(3.5 / 1.0002) = 3.49
+    expect(ex.converts).toEqual([expect.objectContaining({ symbol: 'USD1USDT', side: 'SELL', quantity: '3.49' })])
+  })
+
+  it('stable -> stable goes through USDT in two conversions a few seconds apart', async () => {
+    const { ex, run } = setup()
+    ex.balances = { USD1: 1, USDC: 10, XRP: 10, USDT: 5.5 }
+    await run(1)
+    expect(ex.converts).toEqual([expect.objectContaining({ symbol: 'USDCUSDT', side: 'SELL' })])
+    await run(5)
+    expect(ex.converts).toHaveLength(2)
+    expect(ex.converts[1]).toMatchObject({ symbol: 'USD1USDT', side: 'BUY' })
+    expect(ex.balances.USD1).toBeGreaterThan(3.9)
+  })
+
+  it('does nothing when every stablecoin is above its floor, and counts resting bids as held', async () => {
+    const { ex, run } = setup()
+    // free USD1 1.0 + a resting ~$2 bid = ~$3 >= $2.50
+    ex.balances = { USD1: 3, USDC: 10, XRP: 10, USDT: 10 }
+    await run(1)
+    ex.balances.USD1 = 1.0
+    await run(40)
+    expect(ex.converts).toEqual([])
+  })
+
+  it('logs and skips when no stablecoin can spare enough', async () => {
+    const { ex, run, logs } = setup()
+    ex.balances = { USD1: 1, USDC: 2, XRP: 10, USDT: 4.6 }
+    await run(1)
+    expect(ex.converts).toEqual([])
+    expect(logs.some((l) => /cannot rebalance USD1/.test(l))).toBe(true)
+  })
+
+  it('pauses when the conversion pair is off its peg', async () => {
+    const { ex, engine, logs } = setup()
+    ex.balances = { USD1: 1, USDC: 10, XRP: 10, USDT: 10 }
+    engine.onTop('XRPUSDT', { bid: 1.3713, ask: 1.3715 })
+    engine.onTop('USD1USDT', { bid: 0.98, ask: 0.9801 })
+    engine.onTop('USDCUSDT', { bid: 1.00108, ask: 1.00109 })
+    engine.onTop('XRPUSD1', { bid: 1.39, ask: 1.4 })
+    engine.onTop('XRPUSDC', { bid: 1.3698, ask: 1.3704 })
+    await engine.tick()
+    await engine.flush()
+    expect(ex.converts).toEqual([])
+    expect(logs.some((l) => /rebalance paused: USD1USDT/.test(l))).toBe(true)
+  })
+
+  it('switches itself off after 3 failed conversions; the run keeps going', async () => {
+    const { ex, engine, run, logs } = setup()
+    ex.balances = { USD1: 1, USDC: 10, XRP: 10, USDT: 10 }
+    ex.convertMode = 'fail'
+    await run(200)
+    expect(ex.converts).toHaveLength(3)
+    expect(logs.some((l) => /REBALANCING DISABLED/.test(l))).toBe(true)
+    expect(engine.stopping).toBe(false)
+    expect(engine.summary().totals.rebalance).toMatchObject({ conversions: 0, failures: 3, disabled: true })
+  })
+
+  it('is off with rebalance: false and in paper mode', async () => {
+    const a = setup({ rebalance: false })
+    a.ex.balances = { USD1: 1, USDC: 10, XRP: 10, USDT: 10 }
+    await a.run(5)
+    expect(a.ex.converts).toEqual([])
+    const b = setup({}, false)
+    await b.run(5)
+    expect(b.ex.converts).toEqual([])
+  })
+
+  it('the live adapter refuses a conversion on any other symbol before sending anything', async () => {
+    let calls = 0
+    const fetchFn = (async () => {
+      calls++
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const ex = mexcV3Exchange(fetchFn, new SignedClient({ apiKey: 'k', apiSecret: 's', fetchFn }))
+    await expect(ex.placeConvertMarket({ symbol: 'XRPUSDT', side: 'SELL', quantity: '1', clientOrderId: 'x' })).rejects.toThrow(/not a rebalance pair/)
+    expect(calls).toBe(0)
   })
 })

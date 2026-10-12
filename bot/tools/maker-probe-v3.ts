@@ -4,7 +4,7 @@
  *
  *   pnpm --filter @xrp/bot maker-probe-v3            # dry run: paper fills from public prints, paper hedges
  *   pnpm --filter @xrp/bot maker-probe-v3 --live     # real quotes + real MARKET hedges on XRPUSDT
- *       [--hours 4] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5]
+ *       [--hours 4] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5] [--no-rebalance]
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
  * on XRPUSD1 / XRPUSDC can be hedged for ~0.8 bps (half-spreads) instead of ~5.5 bps.
@@ -18,6 +18,14 @@
  * market order in the code base, hard-coded to that symbol — once ≥ minHedgeUsd, capped at the exposure and at
  * maxHedgeUsd. Hedges in flight count toward exposure (no double hedge); an unconfirmed hedge is checked by
  * clientOrderId before any retry.
+ *
+ * Rebalancing: each hedge moves value between stablecoins (a bid filled on XRPUSD1 turns USD1 into USDT, an ask
+ * the reverse), so without help a quote currency runs dry and its bid stops. Every 30 s the engine reads balances
+ * (free + locked in our resting bids) and, if USD1 / USDC drops below rebalanceLowUsd or USDT below usdtLowUsd,
+ * refills it towards its target from the stablecoin with the most to spare - one MARKET conversion per check, only on
+ * the constant allowlist USD1USDT / USDCUSDT (0 taker fee on this account; the fee guard watches both), only while
+ * the pair is within 50 bps of 1 and its spread <= 5 bps, <= $6 per order and <= $60 per run; three failures in a row
+ * switch rebalancing off (the run continues). XRP is never converted: the hedge keeps its total constant.
  *
  * Kill switches: fee guard (tradeFee every 30 min; any taker > 0 on the route → stop, "fee regime changed"),
  * exposure > maxExposureUsd for > maxExposureMs → cancel quotes, realised loss < −lossLimitUsd → stop, private
@@ -39,6 +47,10 @@ import { edgeBps, loadPairs, type V2Pair } from './maker-probe-v2.js'
 /* ================= exchange additions ================= */
 
 export const HEDGE_SYMBOL = 'XRPUSDT'
+/** Stablecoin -> its USDT conversion pair. The ONLY symbols the rebalancer may trade (MARKET). */
+export const REBALANCE_SYMBOLS: Readonly<Record<string, string>> = { USD1: 'USD1USDT', USDC: 'USDCUSDT' }
+/** Quantity decimals of the conversion pairs (verified against exchangeInfo at startup). */
+export const REBALANCE_QTY_DECIMALS = 2
 export const PRIVATE_DEALS_CHANNEL = 'spot@private.deals.v3.api.pb'
 
 type Side = 'BUY' | 'SELL'
@@ -46,6 +58,8 @@ type Side = 'BUY' | 'SELL'
 export interface V3Exchange extends ProbeExchange {
   /** MARKET order on XRPUSDT only (symbol is not a parameter). */
   placeHedgeMarket(r: { side: Side; quantity: string; clientOrderId: string }): Promise<{ orderId: string }>
+  /** MARKET order on a stablecoin conversion pair; any symbol outside REBALANCE_SYMBOLS is refused. */
+  placeConvertMarket(r: { symbol: string; side: Side; quantity: string; clientOrderId: string }): Promise<{ orderId: string }>
   /** null when the exchange does not know the order (never reached it). */
   orderStatus(symbol: string, clientOrderId: string): Promise<{ status: string; executedQty: number; orderId: string } | null>
   tradeFee(symbol: string): Promise<AccountFee>
@@ -62,6 +76,17 @@ export function mexcV3Exchange(fetchFn: typeof fetch, signed: SignedClient): V3E
       // The ONLY market order in this code base. Symbol is a constant, never caller-supplied.
       const res = await signed.request<{ orderId: string }>('POST', '/api/v3/order', {
         symbol: HEDGE_SYMBOL,
+        side: r.side,
+        type: 'MARKET',
+        quantity: r.quantity,
+        newClientOrderId: r.clientOrderId,
+      })
+      return { orderId: String(res.orderId) }
+    },
+    async placeConvertMarket(r) {
+      if (!Object.values(REBALANCE_SYMBOLS).includes(r.symbol)) throw new Error(`refusing conversion on ${r.symbol}: not a rebalance pair`)
+      const res = await signed.request<{ orderId: string }>('POST', '/api/v3/order', {
+        symbol: r.symbol,
         side: r.side,
         type: 'MARKET',
         quantity: r.quantity,
@@ -126,6 +151,19 @@ export interface V3Config {
   statusEveryMs: number
   maxErrorStreakMs: number
   minRoundTrips: number
+  rebalance: boolean
+  rebalanceEveryMs: number
+  /** USD1 / USDC (free + locked in our bids) below this -> refill to rebalanceTargetUsd. */
+  rebalanceLowUsd: number
+  rebalanceTargetUsd: number
+  /** USDT pays for BUY hedges (two fills at once ~ $4), so it keeps a larger floor. */
+  usdtLowUsd: number
+  usdtTargetUsd: number
+  rebalanceMaxOrderUsd: number
+  rebalanceMaxTotalUsd: number
+  rebalanceMaxDepegBps: number
+  rebalanceMaxSpreadBps: number
+  rebalanceMaxFailures: number
 }
 
 export const DEFAULT_V3: V3Config = {
@@ -153,6 +191,17 @@ export const DEFAULT_V3: V3Config = {
   statusEveryMs: 60_000,
   maxErrorStreakMs: 180_000,
   minRoundTrips: 30,
+  rebalance: true,
+  rebalanceEveryMs: 30_000,
+  rebalanceLowUsd: 2.5,
+  rebalanceTargetUsd: 4,
+  usdtLowUsd: 4.5,
+  usdtTargetUsd: 5.5,
+  rebalanceMaxOrderUsd: 6,
+  rebalanceMaxTotalUsd: 60,
+  rebalanceMaxDepegBps: 50,
+  rebalanceMaxSpreadBps: 5,
+  rebalanceMaxFailures: 3,
 }
 
 export const V3_PAIRS = ['XRPUSD1', 'XRPUSDC']
@@ -238,6 +287,18 @@ export interface RoundTrip {
   raceLost: boolean
 }
 
+export interface Rebalance {
+  symbol: string
+  side: Side
+  qty: number
+  /** The stablecoin being refilled, and the one paying for it. */
+  to: string
+  from: string
+  usd: number
+  /** Half-spread paid vs the pair's mid, in USD (fees are 0 on this route). */
+  estCostUsd: number
+}
+
 export interface V3Deps {
   /** null = dry run (paper quotes, paper fills from public prints, paper hedges). */
   ex: V3Exchange | null
@@ -293,6 +354,11 @@ export class MakerProbeV3 {
   private lastFeeGuard = Number.NEGATIVE_INFINITY
   private lastStatus: number
   private errorSince: number | null = null
+  private lastRebalance = Number.NEGATIVE_INFINITY
+  private rebalanceBackoffUntil = 0
+  private rebalanceFailures = 0
+  private rebalanceDisabled = false
+  readonly rebalances: Rebalance[] = []
   private resyncRequested = false
   private serverOffsetMs: number
   feeRegimeChanged = false
@@ -677,6 +743,10 @@ export class MakerProbeV3 {
           this.lastReconcile = t
         }
         await this.confirmHedges(t)
+        if (this.cfg.rebalance && !this.stopping && t - this.lastRebalance >= this.cfg.rebalanceEveryMs) {
+          this.lastRebalance = t
+          await this.maybeRebalance(t)
+        }
       }
       this.maybeHedge()
       if (!this.stopping && !this.marketDown && this.privateUp && !this.exposureBlocked) await this.placeWanted(t)
@@ -806,6 +876,114 @@ export class MakerProbeV3 {
 
   async flush(): Promise<void> {
     while (this.pending.size) await Promise.allSettled([...this.pending])
+  }
+
+  /* ---------- stablecoin rebalancing ---------- */
+
+  /** USD per unit of a stablecoin (mid of its USDT pair); USDT = 1. null when the pair's data is missing/stale. */
+  private stableUsd(asset: string, t: number): number | null {
+    if (asset === 'USDT') return 1
+    const sym = REBALANCE_SYMBOLS[asset]
+    const x = sym ? this.tops.get(sym) : undefined
+    return x && t - x.t <= this.cfg.staleDataMs ? mid(x.top) : null
+  }
+
+  /** One conversion at most: refill the stablecoin with the largest shortfall from the one with the most to spare. */
+  private async maybeRebalance(t: number): Promise<void> {
+    const ex = this.d.ex
+    if (!ex || this.rebalanceDisabled || t < this.rebalanceBackoffUntil) return
+    // Balances are ambiguous while an order is in flight (locked or not yet?) - try again next round.
+    if (this.hedgeInFlight() || [...this.quotes.values()].some((q) => q.state === 'placing' || q.state === 'cancelling')) return
+    const done = this.rebalances.reduce((s, r) => s + r.usd, 0)
+    if (done >= this.cfg.rebalanceMaxTotalUsd) return
+    const assets = ['USDT', ...Object.keys(REBALANCE_SYMBOLS).filter((a) => this.pairs.some((p) => p.quote === a))]
+    this.balances = null
+    await this.freeBalance('USDT', t)
+    const free = this.balances!.free
+    const st: { asset: string; px: number; free: number; totalUsd: number; low: number; target: number }[] = []
+    for (const a of assets) {
+      const px = this.stableUsd(a, t)
+      if (px === null) return
+      let locked = 0
+      for (const q of this.quotes.values()) {
+        if (q.state !== 'open' || q.side !== 'BUY') continue
+        if (this.pairs.find((p) => p.symbol === q.symbol)?.quote === a) locked += q.price * q.qty
+      }
+      const f = free[a] ?? 0
+      const isUsdt = a === 'USDT'
+      st.push({
+        asset: a,
+        px,
+        free: f,
+        totalUsd: (f + locked) * px,
+        low: isUsdt ? this.cfg.usdtLowUsd : this.cfg.rebalanceLowUsd,
+        target: isUsdt ? this.cfg.usdtTargetUsd : this.cfg.rebalanceTargetUsd,
+      })
+    }
+    const low = st.filter((x) => x.totalUsd < x.low).sort((a, b) => b.target - b.totalUsd - (a.target - a.totalUsd))[0]
+    if (!low) return
+    const needUsd = Math.min(low.target - low.totalUsd, this.cfg.rebalanceMaxOrderUsd, this.cfg.rebalanceMaxTotalUsd - done)
+    const donors = st
+      .filter((x) => x.asset !== low.asset)
+      .map((x) => ({ ...x, spareUsd: Math.min(x.free * x.px, x.totalUsd - x.target) }))
+      .sort((a, b) => b.spareUsd - a.spareUsd)
+    // USDT refills a stablecoin in ONE conversion, so it donates whenever it can fund a minimum order (a short refill
+    // is topped up on the next check); a two-step stable -> USDT -> stable refill only when USDT has nothing to spare.
+    const usdt = donors.find((x) => x.asset === 'USDT')
+    const donor = usdt && usdt.spareUsd >= 1.05 ? usdt : donors[0]
+    const fmt = st.map((x) => `${x.asset} $${x.totalUsd.toFixed(2)}`).join(', ')
+    const amountUsd = Math.min(needUsd, donor?.spareUsd ?? 0)
+    if (!donor || amountUsd < 1.05) {
+      this.logSkip('rebalance', t, `cannot rebalance ${low.asset} ($${low.totalUsd.toFixed(2)} < $${low.low}): no stablecoin has enough to spare (${fmt}) - top up USDT or lower --order-usd`)
+      return
+    }
+    // Stable <- USDT: BUY the stable. USDT <- stable: SELL the stable. Stable <- stable: SELL the donor into USDT now;
+    // the next check (a few seconds later) buys the low one from USDT.
+    const viaStable = low.asset === 'USDT' || donor.asset !== 'USDT'
+    const traded = viaStable ? donor.asset : low.asset
+    const side: Side = viaStable ? 'SELL' : 'BUY'
+    const sym = REBALANCE_SYMBOLS[traded]!
+    // Both stablecoins involved must be on their peg - including the one a two-step refill buys next.
+    for (const a of [low.asset, donor.asset]) {
+      if (a === 'USDT') continue
+      const y = this.tops.get(REBALANCE_SYMBOLS[a]!)!.top
+      const ym = mid(y)
+      const depegBps = Math.abs(ym - 1) * 1e4
+      const spreadBps = ((y.ask - y.bid) / ym) * 1e4
+      if (depegBps > this.cfg.rebalanceMaxDepegBps || spreadBps > this.cfg.rebalanceMaxSpreadBps) {
+        this.logSkip('rebalance', t, `rebalance paused: ${REBALANCE_SYMBOLS[a]} mid ${ym.toFixed(5)} (${depegBps.toFixed(1)} bps from 1), spread ${spreadBps.toFixed(1)} bps`)
+        return
+      }
+    }
+    const x = this.tops.get(sym)!.top
+    const m = mid(x)
+    const px = side === 'BUY' ? x.ask : x.bid
+    const qty = floorTo(amountUsd / px, REBALANCE_QTY_DECIMALS)
+    if (qty * px < 1.05) return
+    const clientOrderId = `probe3r${Date.now().toString(36)}${(this.seq++).toString(36)}`
+    const to = viaStable && low.asset !== 'USDT' ? 'USDT' : low.asset
+    const rec: Rebalance = { symbol: sym, side, qty, to, from: viaStable ? donor.asset : 'USDT', usd: qty * px, estCostUsd: qty * Math.abs(px - m) }
+    this.d.log(`REBALANCE ${side} ${qty} ${sym} (${rec.from} -> ${rec.to}; ${low.asset} low: ${fmt})`)
+    try {
+      await ex.placeConvertMarket({ symbol: sym, side, quantity: qty.toFixed(REBALANCE_QTY_DECIMALS), clientOrderId })
+      this.rebalances.push(rec)
+      this.rebalanceFailures = 0
+      this.d.event({ type: 'rebalance', clientOrderId, ...rec, at: t })
+      // A two-step (stable -> USDT -> stable) refill finishes on the next check, a few seconds from now.
+      if (rec.to !== low.asset) this.lastRebalance = t - this.cfg.rebalanceEveryMs + 3_000
+    } catch (err) {
+      // A timed-out order may still have executed: balances are re-read before the next decision, so it is never repeated blindly.
+      this.rebalanceFailures++
+      this.rebalanceBackoffUntil = t + 60_000
+      this.d.event({ type: 'rebalanceFailed', clientOrderId, ...rec, error: String(err) })
+      this.d.log(`rebalance failed (${this.rebalanceFailures}/${this.cfg.rebalanceMaxFailures}, retry in 60 s): ${String(err)}`)
+      if (this.rebalanceFailures >= this.cfg.rebalanceMaxFailures) {
+        this.rebalanceDisabled = true
+        this.d.log('!!! REBALANCING DISABLED for the rest of the run - top up stablecoins manually if quotes stop')
+      }
+    } finally {
+      this.balances = null
+    }
   }
 
   /* ---------- quotes ---------- */
@@ -1035,6 +1213,14 @@ export class MakerProbeV3 {
         duplicateFillsIgnored: this.duplicatesIgnored,
         placements: this.quotes.size,
         cancels: Object.fromEntries(this.cancelReasons),
+        rebalance: {
+          conversions: this.rebalances.length,
+          usd: this.rebalances.reduce((s, r) => s + r.usd, 0),
+          estCostUsd: this.rebalances.reduce((s, r) => s + r.estCostUsd, 0),
+          failures: this.rebalanceFailures,
+          disabled: this.rebalanceDisabled,
+        },
+        roundTripPnlAfterRebalanceUsd: totalRtPnl - this.rebalances.reduce((s, r) => s + r.estCostUsd, 0),
         cancelLatencyMs: lat.length ? { p50: lat[lat.length >> 1]!, p90: lat[Math.floor(0.9 * (lat.length - 1))]!, max: lat.at(-1)! } : null,
       },
       perPair,
@@ -1055,7 +1241,7 @@ export class MakerProbeV3 {
       `STATUS ${hms} | fills ${t.quoteFills} round trips ${t.roundTrips} | P&L $${t.realizedUsd.toFixed(4)} (mean ${fmtS(t.meanPnlBps)} bps/rt) | ` +
       `edge@fill ${fmtS(t.meanEdgeAtFillBps)} | hedge p50 ${t.hedgeDelayMs.p50 ?? 'n/a'} ms slip ${fmtS(t.meanHedgeSlippageBps)} | ` +
       `exposure ${t.exposureXrp.toFixed(3)} XRP (max $${t.maxExposureUsd.toFixed(2)}) | jump ${t.fillsAfterJump} race ${t.fillsRaceLost} | ` +
-      `placements ${t.placements} | open ${this.liveQuotes().length}`
+      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''}`
     )
   }
 }
@@ -1076,9 +1262,27 @@ async function loadHedgeSpec(fetchFn: typeof fetch): Promise<HedgeSpec> {
   return { symbol: HEDGE_SYMBOL, qtyDecimals: Number(s.baseAssetPrecision), minNotional: Number(s.quoteAmountPrecision) }
 }
 
+/** The rebalancer hard-codes MARKET orders and 2 quantity decimals on these pairs: refuse to start if that changed. */
+async function checkRebalanceSymbols(fetchFn: typeof fetch): Promise<void> {
+  const syms = Object.values(REBALANCE_SYMBOLS)
+  const ex = await publicGet<{ symbols: Record<string, unknown>[] }>(fetchFn, `/api/v3/exchangeInfo?symbols=${syms.join(',')}`)
+  for (const sym of syms) {
+    const s = ex.symbols.find((x) => x.symbol === sym)
+    if (!s || s.status !== '1' || !((s.orderTypes as string[]) ?? []).includes('MARKET')) throw new Error(`${sym} not tradable with MARKET orders (rebalancing)`)
+    if (Number(s.baseAssetPrecision) !== REBALANCE_QTY_DECIMALS) throw new Error(`${sym} quantity precision is ${String(s.baseAssetPrecision)}, expected ${REBALANCE_QTY_DECIMALS}`)
+  }
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
-    options: { live: { type: 'boolean' }, hours: { type: 'string' }, 'order-usd': { type: 'string' }, 'margin-bps': { type: 'string' }, 'cancel-edge-bps': { type: 'string' } },
+    options: {
+      live: { type: 'boolean' },
+      hours: { type: 'string' },
+      'order-usd': { type: 'string' },
+      'margin-bps': { type: 'string' },
+      'cancel-edge-bps': { type: 'string' },
+      'no-rebalance': { type: 'boolean' },
+    },
   })
   const cfg: V3Config = {
     ...DEFAULT_V3,
@@ -1087,6 +1291,7 @@ async function main(): Promise<void> {
     orderUsd: values['order-usd'] ? Math.min(Number(values['order-usd']), 3) : DEFAULT_V3.orderUsd,
     marginBps: values['margin-bps'] ? Number(values['margin-bps']) : DEFAULT_V3.marginBps,
     cancelEdgeBps: values['cancel-edge-bps'] ? Number(values['cancel-edge-bps']) : DEFAULT_V3.cancelEdgeBps,
+    rebalance: values['no-rebalance'] !== true,
   }
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
   const dir = path.join(BOT_ROOT, 'data', 'probes-v3', `${stamp}${cfg.live ? '' : '-paper'}`)
@@ -1100,6 +1305,7 @@ async function main(): Promise<void> {
 
   const pairs = await loadPairs(fetch, V3_PAIRS)
   const hedge = await loadHedgeSpec(fetch)
+  if (cfg.rebalance) await checkRebalanceSymbols(fetch)
   const { offsetMs: serverOffsetMs, rttMs } = await measureServerOffset(fetch)
   let signed: SignedClient | null = null
   let ex: V3Exchange | null = null
@@ -1174,6 +1380,11 @@ async function main(): Promise<void> {
   log(
     `maker probe v3 ${cfg.live ? 'LIVE' : 'PAPER'}: quotes ${pairs.map((p) => p.symbol).join(', ')}, hedge ${hedge.symbol} (MARKET); ` +
       `$${cfg.orderUsd}/quote, margin ${cfg.marginBps} bps, cancel below ${cfg.cancelEdgeBps} bps; ${cfg.durationMs / 3_600_000} h → ${dir}`,
+  )
+  log(
+    cfg.rebalance
+      ? `rebalancing ON: USD1/USDC < $${cfg.rebalanceLowUsd} -> $${cfg.rebalanceTargetUsd}, USDT < $${cfg.usdtLowUsd} -> $${cfg.usdtTargetUsd} via ${Object.values(REBALANCE_SYMBOLS).join('/')} (MARKET, <= $${cfg.rebalanceMaxOrderUsd}/order, <= $${cfg.rebalanceMaxTotalUsd}/run)`
+      : 'rebalancing OFF (--no-rebalance)',
   )
   log(`clock offset vs MEXC ${serverOffsetMs.toFixed(0)} ms (rtt ${rttMs.toFixed(0)} ms)`)
   try {
