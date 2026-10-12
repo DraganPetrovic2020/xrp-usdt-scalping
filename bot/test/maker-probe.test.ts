@@ -24,6 +24,14 @@ describe('clock offset', () => {
     expect(await measureServerOffset(fetchFn, () => times.shift()!)).toEqual({ offsetMs: 250, rttMs: 100 })
   })
 
+  it('rounds the offset to whole ms when the round trip is odd (MEXC rejects fractional startTime)', async () => {
+    const times = [1_000, 1_087]
+    const fetchFn = (async () => new Response(JSON.stringify({ serverTime: 1_300 }), { status: 200 })) as unknown as typeof fetch
+    const { offsetMs } = await measureServerOffset(fetchFn, () => times.shift()!)
+    expect(Number.isInteger(offsetMs)).toBe(true)
+    expect(offsetMs).toBe(257)
+  })
+
   it('SignedClient uses an offset updated after construction', () => {
     const c = new SignedClient({ apiKey: 'k', apiSecret: 's', timeOffsetMs: 0 })
     expect(c.buildQuery({}, 5_000)).toMatch(/timestamp=5000&/)

@@ -108,12 +108,12 @@ export class SignedClient {
   }
 }
 
-/** Server time minus local time, estimated at the midpoint of the request's round trip. */
+/** Server time minus local time, estimated at the midpoint of the request's round trip (whole ms: MEXC rejects fractional times). */
 export async function measureServerOffset(fetchFn: typeof fetch = fetch, now: () => number = Date.now): Promise<{ offsetMs: number; rttMs: number }> {
   const t0 = now()
   const { serverTime } = await publicGet<{ serverTime: number }>(fetchFn, '/api/v3/time')
   const t1 = now()
-  return { offsetMs: serverTime - (t0 + t1) / 2, rttMs: t1 - t0 }
+  return { offsetMs: Math.round(serverTime - (t0 + t1) / 2), rttMs: t1 - t0 }
 }
 
 export async function publicGet<T>(fetchFn: typeof fetch, p: string): Promise<T> {
@@ -210,7 +210,7 @@ export function mexcExchange(fetchFn: typeof fetch, signed: SignedClient | null)
       return os.map((o) => ({ orderId: String(o.orderId), clientOrderId: o.clientOrderId, side: o.side, price: n(o.price), origQty: n(o.origQty) }))
     },
     async myTrades(symbol, startTime) {
-      const ts = await need().request<Record<string, unknown>[]>('GET', '/api/v3/myTrades', { symbol, startTime, limit: 100 })
+      const ts = await need().request<Record<string, unknown>[]>('GET', '/api/v3/myTrades', { symbol, startTime: Math.floor(startTime), limit: 100 })
       return ts.map((t) => ({
         id: String(t.id),
         orderId: String(t.orderId),
