@@ -3,7 +3,7 @@ import $protobuf from "protobufjs/minimal.js";
 
 // Common aliases
 const $Reader = $protobuf.Reader, $Writer = $protobuf.Writer, $util = $protobuf.util;
-const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $RangeError = $util.global.RangeError, $TypeError = $util.global.TypeError, $String = $util.global.String, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt, $Number = $util.global.Number, $Array = $util.global.Array;
+const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $RangeError = $util.global.RangeError, $TypeError = $util.global.TypeError, $String = $util.global.String, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt, $Number = $util.global.Number, $Array = $util.global.Array, $Boolean = $util.global.Boolean;
 
 // Exported root namespace
 const $root = $protobuf.roots["default"] || ($protobuf.roots["default"] = {});
@@ -14,6 +14,7 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
      * Properties of a PushDataV3ApiWrapper.
      * @typedef {Object} PushDataV3ApiWrapper.$Properties
      * @property {string|null} [channel] PushDataV3ApiWrapper channel
+     * @property {PrivateDealsV3Api.$Properties|null} [privateDeals] PushDataV3ApiWrapper privateDeals
      * @property {PublicAggreDepthsV3Api.$Properties|null} [publicAggreDepths] PushDataV3ApiWrapper publicAggreDepths
      * @property {PublicAggreDealsV3Api.$Properties|null} [publicAggreDeals] PushDataV3ApiWrapper publicAggreDeals
      * @property {PublicAggreBookTickerV3Api.$Properties|null} [publicAggreBookTicker] PushDataV3ApiWrapper publicAggreBookTicker
@@ -21,7 +22,7 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
      * @property {string|null} [symbolId] PushDataV3ApiWrapper symbolId
      * @property {number|null} [createTime] PushDataV3ApiWrapper createTime
      * @property {number|null} [sendTime] PushDataV3ApiWrapper sendTime
-     * @property {"publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker"} [body] PushDataV3ApiWrapper body
+     * @property {"privateDeals"|"publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker"} [body] PushDataV3ApiWrapper body
      * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
      */
 
@@ -37,6 +38,7 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
      * Narrowed shape of a PushDataV3ApiWrapper.
      * @typedef {{
      *   channel?: string|null;
+     *   privateDeals?: PrivateDealsV3Api.$Shape|null;
      *   publicAggreDepths?: PublicAggreDepthsV3Api.$Shape|null;
      *   publicAggreDeals?: PublicAggreDealsV3Api.$Shape|null;
      *   publicAggreBookTicker?: PublicAggreBookTickerV3Api.$Shape|null;
@@ -46,7 +48,7 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
      *   sendTime?: number|null;
      *   $unknowns?: Array.<Uint8Array>;
      * } & (
-     *   ({ body?: undefined; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDepths"; publicAggreDepths: PublicAggreDepthsV3Api.$Shape; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDeals"; publicAggreDepths?: null; publicAggreDeals: PublicAggreDealsV3Api.$Shape; publicAggreBookTicker?: null }|{ body?: "publicAggreBookTicker"; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker: PublicAggreBookTickerV3Api.$Shape })
+     *   ({ body?: undefined; privateDeals?: null; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "privateDeals"; privateDeals: PrivateDealsV3Api.$Shape; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDepths"; privateDeals?: null; publicAggreDepths: PublicAggreDepthsV3Api.$Shape; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDeals"; privateDeals?: null; publicAggreDepths?: null; publicAggreDeals: PublicAggreDealsV3Api.$Shape; publicAggreBookTicker?: null }|{ body?: "publicAggreBookTicker"; privateDeals?: null; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker: PublicAggreBookTickerV3Api.$Shape })
      * )} PushDataV3ApiWrapper.$Shape
      */
 
@@ -72,6 +74,14 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
      * @instance
      */
     PushDataV3ApiWrapper.prototype.channel = "";
+
+    /**
+     * PushDataV3ApiWrapper privateDeals.
+     * @member {PrivateDealsV3Api.$Properties|null|undefined} privateDeals
+     * @memberof PushDataV3ApiWrapper
+     * @instance
+     */
+    PushDataV3ApiWrapper.prototype.privateDeals = null;
 
     /**
      * PushDataV3ApiWrapper publicAggreDepths.
@@ -134,12 +144,12 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
 
     /**
      * PushDataV3ApiWrapper body.
-     * @member {"publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker"|undefined} body
+     * @member {"privateDeals"|"publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker"|undefined} body
      * @memberof PushDataV3ApiWrapper
      * @instance
      */
     $Object.defineProperty(PushDataV3ApiWrapper.prototype, "body", {
-        get: $util.oneOfGetter($oneOfFields = ["publicAggreDepths", "publicAggreDeals", "publicAggreBookTicker"]),
+        get: $util.oneOfGetter($oneOfFields = ["privateDeals", "publicAggreDepths", "publicAggreDeals", "publicAggreBookTicker"]),
         set: $util.oneOfSetter($oneOfFields)
     });
 
@@ -209,6 +219,8 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
             writer.uint32(/* id 5, wireType 0 =*/40).int64(message.createTime);
         if (message.sendTime != null && $Object.hasOwnProperty.call(message, "sendTime"))
             writer.uint32(/* id 6, wireType 0 =*/48).int64(message.sendTime);
+        if (message.privateDeals != null && $Object.hasOwnProperty.call(message, "privateDeals"))
+            $root.PrivateDealsV3Api.encode(message.privateDeals, writer.uint32(/* id 306, wireType 2 =*/2450).fork(), _depth + 1).ldelim();
         if (message.publicAggreDepths != null && $Object.hasOwnProperty.call(message, "publicAggreDepths"))
             $root.PublicAggreDepthsV3Api.encode(message.publicAggreDepths, writer.uint32(/* id 313, wireType 2 =*/2506).fork(), _depth + 1).ldelim();
         if (message.publicAggreDeals != null && $Object.hasOwnProperty.call(message, "publicAggreDeals"))
@@ -266,6 +278,13 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
                         message.channel = value;
                     else
                         delete message.channel;
+                    continue;
+                }
+            case 306: {
+                    if (wireType !== 2)
+                        break;
+                    message.privateDeals = $root.PrivateDealsV3Api.decode(reader, reader.uint32(), $undefined, _depth + 1, message.privateDeals);
+                    message.body = "privateDeals";
                     continue;
                 }
             case 313: {
@@ -353,7 +372,17 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
         if (message.channel != null && $Object.hasOwnProperty.call(message, "channel"))
             if (!$util.isString(message.channel))
                 return "channel: string expected";
+        if (message.privateDeals != null && $Object.hasOwnProperty.call(message, "privateDeals")) {
+            properties.body = 1;
+            {
+                let error = $root.PrivateDealsV3Api.verify(message.privateDeals, _depth + 1);
+                if (error)
+                    return "privateDeals." + error;
+            }
+        }
         if (message.publicAggreDepths != null && $Object.hasOwnProperty.call(message, "publicAggreDepths")) {
+            if (properties.body === 1)
+                return "body: multiple values";
             properties.body = 1;
             {
                 let error = $root.PublicAggreDepthsV3Api.verify(message.publicAggreDepths, _depth + 1);
@@ -425,6 +454,11 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
         if (object.channel != null)
             if (typeof object.channel !== "string" || object.channel.length)
                 message.channel = $String(object.channel);
+        if (object.privateDeals != null) {
+            if (!$util.isObject(object.privateDeals))
+                throw $TypeError(".PushDataV3ApiWrapper.privateDeals: object expected");
+            message.privateDeals = $root.PrivateDealsV3Api.fromObject(object.privateDeals, _depth + 1);
+        }
         if (object.publicAggreDepths != null) {
             if (!$util.isObject(object.publicAggreDepths))
                 throw $TypeError(".PushDataV3ApiWrapper.publicAggreDepths: object expected");
@@ -504,6 +538,11 @@ export const PushDataV3ApiWrapper = $root.PushDataV3ApiWrapper = (() => {
                 object.sendTime = options.longs === $String ? $String(message.sendTime) : message.sendTime;
             else
                 object.sendTime = options.longs === $String ? $util.Long.prototype.toString.call(message.sendTime) : options.longs === $Number ? new $util.LongBits(message.sendTime.low >>> 0, message.sendTime.high >>> 0).toNumber() : message.sendTime;
+        if (message.privateDeals != null && $Object.hasOwnProperty.call(message, "privateDeals")) {
+            object.privateDeals = $root.PrivateDealsV3Api.toObject(message.privateDeals, options, _depth + 1);
+            if (options.oneofs)
+                object.body = "privateDeals";
+        }
         if (message.publicAggreDepths != null && $Object.hasOwnProperty.call(message, "publicAggreDepths")) {
             object.publicAggreDepths = $root.PublicAggreDepthsV3Api.toObject(message.publicAggreDepths, options, _depth + 1);
             if (options.oneofs)
@@ -2264,6 +2303,574 @@ export const PublicAggreBookTickerV3Api = $root.PublicAggreBookTickerV3Api = (()
     };
 
     return PublicAggreBookTickerV3Api;
+})();
+
+export const PrivateDealsV3Api = $root.PrivateDealsV3Api = (() => {
+
+    /**
+     * Properties of a PrivateDealsV3Api.
+     * @typedef {Object} PrivateDealsV3Api.$Properties
+     * @property {string|null} [price] PrivateDealsV3Api price
+     * @property {string|null} [quantity] PrivateDealsV3Api quantity
+     * @property {string|null} [amount] PrivateDealsV3Api amount
+     * @property {number|null} [tradeType] PrivateDealsV3Api tradeType
+     * @property {boolean|null} [isMaker] PrivateDealsV3Api isMaker
+     * @property {boolean|null} [isSelfTrade] PrivateDealsV3Api isSelfTrade
+     * @property {string|null} [tradeId] PrivateDealsV3Api tradeId
+     * @property {string|null} [clientOrderId] PrivateDealsV3Api clientOrderId
+     * @property {string|null} [orderId] PrivateDealsV3Api orderId
+     * @property {string|null} [feeAmount] PrivateDealsV3Api feeAmount
+     * @property {string|null} [feeCurrency] PrivateDealsV3Api feeCurrency
+     * @property {number|null} [time] PrivateDealsV3Api time
+     * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+     */
+
+    /**
+     * Properties of a PrivateDealsV3Api.
+     * @exports IPrivateDealsV3Api
+     * @interface IPrivateDealsV3Api
+     * @augments PrivateDealsV3Api.$Properties
+     * @deprecated Use PrivateDealsV3Api.$Properties instead.
+     */
+
+    /**
+     * Shape of a PrivateDealsV3Api.
+     * @typedef {PrivateDealsV3Api.$Properties} PrivateDealsV3Api.$Shape
+     */
+
+    /**
+     * Constructs a new PrivateDealsV3Api.
+     * @exports PrivateDealsV3Api
+     * @classdesc Represents a PrivateDealsV3Api.
+     * @constructor
+     * @param {PrivateDealsV3Api.$Properties=} [properties] Properties to set
+     * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+     */
+    const PrivateDealsV3Api = function (properties) {
+        if (properties)
+            for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                    this[keys[i]] = properties[keys[i]];
+    };
+
+    /**
+     * PrivateDealsV3Api price.
+     * @member {string} price
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.price = "";
+
+    /**
+     * PrivateDealsV3Api quantity.
+     * @member {string} quantity
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.quantity = "";
+
+    /**
+     * PrivateDealsV3Api amount.
+     * @member {string} amount
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.amount = "";
+
+    /**
+     * PrivateDealsV3Api tradeType.
+     * @member {number} tradeType
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.tradeType = 0;
+
+    /**
+     * PrivateDealsV3Api isMaker.
+     * @member {boolean} isMaker
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.isMaker = false;
+
+    /**
+     * PrivateDealsV3Api isSelfTrade.
+     * @member {boolean} isSelfTrade
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.isSelfTrade = false;
+
+    /**
+     * PrivateDealsV3Api tradeId.
+     * @member {string} tradeId
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.tradeId = "";
+
+    /**
+     * PrivateDealsV3Api clientOrderId.
+     * @member {string} clientOrderId
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.clientOrderId = "";
+
+    /**
+     * PrivateDealsV3Api orderId.
+     * @member {string} orderId
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.orderId = "";
+
+    /**
+     * PrivateDealsV3Api feeAmount.
+     * @member {string} feeAmount
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.feeAmount = "";
+
+    /**
+     * PrivateDealsV3Api feeCurrency.
+     * @member {string} feeCurrency
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.feeCurrency = "";
+
+    /**
+     * PrivateDealsV3Api time.
+     * @member {number} time
+     * @memberof PrivateDealsV3Api
+     * @instance
+     */
+    PrivateDealsV3Api.prototype.time = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+    /**
+     * Creates a new PrivateDealsV3Api instance using the specified properties.
+     * @function create
+     * @memberof PrivateDealsV3Api
+     * @static
+     * @param {PrivateDealsV3Api.$Properties=} [properties] Properties to set
+     * @returns {PrivateDealsV3Api} PrivateDealsV3Api instance
+     * @type {{
+     *   (properties: PrivateDealsV3Api.$Shape): PrivateDealsV3Api & PrivateDealsV3Api.$Shape;
+     *   (properties?: PrivateDealsV3Api.$Properties): PrivateDealsV3Api;
+     * }}
+     */
+    PrivateDealsV3Api.create = function(properties) {
+        return new PrivateDealsV3Api(properties);
+    };
+
+    /**
+     * Encodes the specified PrivateDealsV3Api message. Does not implicitly {@link PrivateDealsV3Api.verify|verify} messages.
+     * @function encode
+     * @memberof PrivateDealsV3Api
+     * @static
+     * @param {PrivateDealsV3Api.$Properties} message PrivateDealsV3Api message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    PrivateDealsV3Api.encode = function (message, writer, _depth) {
+        if (!writer)
+            writer = $Writer.create();
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $util.recursionLimit)
+            throw $Error("max depth exceeded");
+        if (message.price != null && $Object.hasOwnProperty.call(message, "price") && message.price !== "")
+            writer.uint32(/* id 1, wireType 2 =*/10).string(message.price);
+        if (message.quantity != null && $Object.hasOwnProperty.call(message, "quantity") && message.quantity !== "")
+            writer.uint32(/* id 2, wireType 2 =*/18).string(message.quantity);
+        if (message.amount != null && $Object.hasOwnProperty.call(message, "amount") && message.amount !== "")
+            writer.uint32(/* id 3, wireType 2 =*/26).string(message.amount);
+        if (message.tradeType != null && $Object.hasOwnProperty.call(message, "tradeType") && message.tradeType !== 0)
+            writer.uint32(/* id 4, wireType 0 =*/32).int32(message.tradeType);
+        if (message.isMaker != null && $Object.hasOwnProperty.call(message, "isMaker") && message.isMaker !== false)
+            writer.uint32(/* id 5, wireType 0 =*/40).bool(message.isMaker);
+        if (message.isSelfTrade != null && $Object.hasOwnProperty.call(message, "isSelfTrade") && message.isSelfTrade !== false)
+            writer.uint32(/* id 6, wireType 0 =*/48).bool(message.isSelfTrade);
+        if (message.tradeId != null && $Object.hasOwnProperty.call(message, "tradeId") && message.tradeId !== "")
+            writer.uint32(/* id 7, wireType 2 =*/58).string(message.tradeId);
+        if (message.clientOrderId != null && $Object.hasOwnProperty.call(message, "clientOrderId") && message.clientOrderId !== "")
+            writer.uint32(/* id 8, wireType 2 =*/66).string(message.clientOrderId);
+        if (message.orderId != null && $Object.hasOwnProperty.call(message, "orderId") && message.orderId !== "")
+            writer.uint32(/* id 9, wireType 2 =*/74).string(message.orderId);
+        if (message.feeAmount != null && $Object.hasOwnProperty.call(message, "feeAmount") && message.feeAmount !== "")
+            writer.uint32(/* id 10, wireType 2 =*/82).string(message.feeAmount);
+        if (message.feeCurrency != null && $Object.hasOwnProperty.call(message, "feeCurrency") && message.feeCurrency !== "")
+            writer.uint32(/* id 11, wireType 2 =*/90).string(message.feeCurrency);
+        if (message.time != null && $Object.hasOwnProperty.call(message, "time") && (typeof message.time === "object" ? message.time.low || message.time.high : message.time !== 0))
+            writer.uint32(/* id 12, wireType 0 =*/96).int64(message.time);
+        if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+            for (let i = 0; i < message.$unknowns.length; ++i)
+                writer.raw(message.$unknowns[i]);
+        return writer;
+    };
+
+    /**
+     * Decodes a PrivateDealsV3Api message from the specified reader or buffer.
+     * @function decode
+     * @memberof PrivateDealsV3Api
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @param {number} [length] Message length if known beforehand
+     * @returns {PrivateDealsV3Api & PrivateDealsV3Api.$Shape} PrivateDealsV3Api
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    PrivateDealsV3Api.decode = function (reader, length, _end, _depth, _target) {
+        if (!(reader instanceof $Reader))
+            reader = $Reader.create(reader);
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $Reader.recursionLimit)
+            throw $Error("max depth exceeded");
+        let end, message, value;
+        if (length === $undefined)
+            end = reader.len;
+        else {
+            end = reader.pos + length;
+            if (end > reader.len)
+                throw $RangeError("index out of range");
+            length = reader.len;
+            reader.len = end;
+        }
+        message = _target || new $root.PrivateDealsV3Api();
+        while (reader.pos < end) {
+            let start = reader.pos;
+            let tag = reader.tag();
+            if (tag === _end) {
+                _end = $undefined;
+                break;
+            }
+            let wireType = tag & 7;
+            switch (tag >>>= 3) {
+            case 1: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.price = value;
+                    else
+                        delete message.price;
+                    continue;
+                }
+            case 2: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.quantity = value;
+                    else
+                        delete message.quantity;
+                    continue;
+                }
+            case 3: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.amount = value;
+                    else
+                        delete message.amount;
+                    continue;
+                }
+            case 4: {
+                    if (wireType !== 0)
+                        break;
+                    if (value = reader.int32())
+                        message.tradeType = value;
+                    else
+                        delete message.tradeType;
+                    continue;
+                }
+            case 5: {
+                    if (wireType !== 0)
+                        break;
+                    if (value = reader.bool())
+                        message.isMaker = value;
+                    else
+                        delete message.isMaker;
+                    continue;
+                }
+            case 6: {
+                    if (wireType !== 0)
+                        break;
+                    if (value = reader.bool())
+                        message.isSelfTrade = value;
+                    else
+                        delete message.isSelfTrade;
+                    continue;
+                }
+            case 7: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.tradeId = value;
+                    else
+                        delete message.tradeId;
+                    continue;
+                }
+            case 8: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.clientOrderId = value;
+                    else
+                        delete message.clientOrderId;
+                    continue;
+                }
+            case 9: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.orderId = value;
+                    else
+                        delete message.orderId;
+                    continue;
+                }
+            case 10: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.feeAmount = value;
+                    else
+                        delete message.feeAmount;
+                    continue;
+                }
+            case 11: {
+                    if (wireType !== 2)
+                        break;
+                    if ((value = reader.stringVerify()).length)
+                        message.feeCurrency = value;
+                    else
+                        delete message.feeCurrency;
+                    continue;
+                }
+            case 12: {
+                    if (wireType !== 0)
+                        break;
+                    if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                        message.time = value;
+                    else
+                        delete message.time;
+                    continue;
+                }
+            }
+            reader.skipType(wireType, _depth, tag);
+            if (!reader.discardUnknown) {
+                $util.makeProp(message, "$unknowns", false);
+                (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+            }
+        }
+        if (length !== $undefined) {
+            if (reader.pos !== end)
+                throw $RangeError("index out of range");
+            reader.len = length;
+        }
+        if (_end !== $undefined)
+            throw $Error("missing end group");
+        return message;
+    };
+
+    /**
+     * Verifies a PrivateDealsV3Api message.
+     * @function verify
+     * @memberof PrivateDealsV3Api
+     * @static
+     * @param {Object.<string,*>} message Plain object to verify
+     * @returns {string|null} `null` if valid, otherwise the reason why it is not
+     */
+    PrivateDealsV3Api.verify = function (message, _depth) {
+        if (typeof message !== "object" || message === null)
+            return "object expected";
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $util.recursionLimit)
+            return "max depth exceeded";
+        if (message.price != null && $Object.hasOwnProperty.call(message, "price"))
+            if (!$util.isString(message.price))
+                return "price: string expected";
+        if (message.quantity != null && $Object.hasOwnProperty.call(message, "quantity"))
+            if (!$util.isString(message.quantity))
+                return "quantity: string expected";
+        if (message.amount != null && $Object.hasOwnProperty.call(message, "amount"))
+            if (!$util.isString(message.amount))
+                return "amount: string expected";
+        if (message.tradeType != null && $Object.hasOwnProperty.call(message, "tradeType"))
+            if (!$util.isInteger(message.tradeType))
+                return "tradeType: integer expected";
+        if (message.isMaker != null && $Object.hasOwnProperty.call(message, "isMaker"))
+            if (typeof message.isMaker !== "boolean")
+                return "isMaker: boolean expected";
+        if (message.isSelfTrade != null && $Object.hasOwnProperty.call(message, "isSelfTrade"))
+            if (typeof message.isSelfTrade !== "boolean")
+                return "isSelfTrade: boolean expected";
+        if (message.tradeId != null && $Object.hasOwnProperty.call(message, "tradeId"))
+            if (!$util.isString(message.tradeId))
+                return "tradeId: string expected";
+        if (message.clientOrderId != null && $Object.hasOwnProperty.call(message, "clientOrderId"))
+            if (!$util.isString(message.clientOrderId))
+                return "clientOrderId: string expected";
+        if (message.orderId != null && $Object.hasOwnProperty.call(message, "orderId"))
+            if (!$util.isString(message.orderId))
+                return "orderId: string expected";
+        if (message.feeAmount != null && $Object.hasOwnProperty.call(message, "feeAmount"))
+            if (!$util.isString(message.feeAmount))
+                return "feeAmount: string expected";
+        if (message.feeCurrency != null && $Object.hasOwnProperty.call(message, "feeCurrency"))
+            if (!$util.isString(message.feeCurrency))
+                return "feeCurrency: string expected";
+        if (message.time != null && $Object.hasOwnProperty.call(message, "time"))
+            if (!$util.isInteger(message.time) && !(message.time && $util.isInteger(message.time.low) && $util.isInteger(message.time.high)))
+                return "time: integer|Long expected";
+        return null;
+    };
+
+    /**
+     * Creates a PrivateDealsV3Api message from a plain object. Also converts values to their respective internal types.
+     * @function fromObject
+     * @memberof PrivateDealsV3Api
+     * @static
+     * @param {Object.<string,*>} object Plain object
+     * @returns {PrivateDealsV3Api} PrivateDealsV3Api
+     */
+    PrivateDealsV3Api.fromObject = function (object, _depth) {
+        if (object instanceof $root.PrivateDealsV3Api)
+            return object;
+        if (!$util.isObject(object))
+            throw $TypeError(".PrivateDealsV3Api: object expected");
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $util.recursionLimit)
+            throw $Error("max depth exceeded");
+        let message = new $root.PrivateDealsV3Api();
+        if (object.price != null)
+            if (typeof object.price !== "string" || object.price.length)
+                message.price = $String(object.price);
+        if (object.quantity != null)
+            if (typeof object.quantity !== "string" || object.quantity.length)
+                message.quantity = $String(object.quantity);
+        if (object.amount != null)
+            if (typeof object.amount !== "string" || object.amount.length)
+                message.amount = $String(object.amount);
+        if (object.tradeType != null)
+            if ($Number(object.tradeType) !== 0)
+                message.tradeType = object.tradeType | 0;
+        if (object.isMaker != null)
+            if (object.isMaker)
+                message.isMaker = $Boolean(object.isMaker);
+        if (object.isSelfTrade != null)
+            if (object.isSelfTrade)
+                message.isSelfTrade = $Boolean(object.isSelfTrade);
+        if (object.tradeId != null)
+            if (typeof object.tradeId !== "string" || object.tradeId.length)
+                message.tradeId = $String(object.tradeId);
+        if (object.clientOrderId != null)
+            if (typeof object.clientOrderId !== "string" || object.clientOrderId.length)
+                message.clientOrderId = $String(object.clientOrderId);
+        if (object.orderId != null)
+            if (typeof object.orderId !== "string" || object.orderId.length)
+                message.orderId = $String(object.orderId);
+        if (object.feeAmount != null)
+            if (typeof object.feeAmount !== "string" || object.feeAmount.length)
+                message.feeAmount = $String(object.feeAmount);
+        if (object.feeCurrency != null)
+            if (typeof object.feeCurrency !== "string" || object.feeCurrency.length)
+                message.feeCurrency = $String(object.feeCurrency);
+        if (object.time != null)
+            if (typeof object.time === "object" ? object.time.low || object.time.high : $Number(object.time) !== 0)
+                if ($util.Long)
+                    message.time = $util.Long.fromValue(object.time, false);
+                else if (typeof object.time === "string")
+                    message.time = $parseInt(object.time, 10);
+                else if (typeof object.time === "number")
+                    message.time = object.time;
+                else if (typeof object.time === "object")
+                    message.time = new $util.LongBits(object.time.low >>> 0, object.time.high >>> 0).toNumber();
+        return message;
+    };
+
+    /**
+     * Creates a plain object from a PrivateDealsV3Api message. Also converts values to other types if specified.
+     * @function toObject
+     * @memberof PrivateDealsV3Api
+     * @static
+     * @param {PrivateDealsV3Api} message PrivateDealsV3Api
+     * @param {$protobuf.IConversionOptions} [options] Conversion options
+     * @returns {Object.<string,*>} Plain object
+     */
+    PrivateDealsV3Api.toObject = function (message, options, _depth) {
+        if (!options)
+            options = {};
+        if (_depth === $undefined)
+            _depth = 0;
+        if (_depth > $util.recursionLimit)
+            throw $Error("max depth exceeded");
+        let object = {};
+        if (options.defaults) {
+            object.price = "";
+            object.quantity = "";
+            object.amount = "";
+            object.tradeType = 0;
+            object.isMaker = false;
+            object.isSelfTrade = false;
+            object.tradeId = "";
+            object.clientOrderId = "";
+            object.orderId = "";
+            object.feeAmount = "";
+            object.feeCurrency = "";
+            if ($util.Long) {
+                let long = new $util.Long(0, 0, false);
+                object.time = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
+            } else
+                object.time = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+        }
+        if (message.price != null && $Object.hasOwnProperty.call(message, "price"))
+            object.price = message.price;
+        if (message.quantity != null && $Object.hasOwnProperty.call(message, "quantity"))
+            object.quantity = message.quantity;
+        if (message.amount != null && $Object.hasOwnProperty.call(message, "amount"))
+            object.amount = message.amount;
+        if (message.tradeType != null && $Object.hasOwnProperty.call(message, "tradeType"))
+            object.tradeType = message.tradeType;
+        if (message.isMaker != null && $Object.hasOwnProperty.call(message, "isMaker"))
+            object.isMaker = message.isMaker;
+        if (message.isSelfTrade != null && $Object.hasOwnProperty.call(message, "isSelfTrade"))
+            object.isSelfTrade = message.isSelfTrade;
+        if (message.tradeId != null && $Object.hasOwnProperty.call(message, "tradeId"))
+            object.tradeId = message.tradeId;
+        if (message.clientOrderId != null && $Object.hasOwnProperty.call(message, "clientOrderId"))
+            object.clientOrderId = message.clientOrderId;
+        if (message.orderId != null && $Object.hasOwnProperty.call(message, "orderId"))
+            object.orderId = message.orderId;
+        if (message.feeAmount != null && $Object.hasOwnProperty.call(message, "feeAmount"))
+            object.feeAmount = message.feeAmount;
+        if (message.feeCurrency != null && $Object.hasOwnProperty.call(message, "feeCurrency"))
+            object.feeCurrency = message.feeCurrency;
+        if (message.time != null && $Object.hasOwnProperty.call(message, "time"))
+            if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
+                object.time = typeof message.time === "number" ? $BigInt(message.time) : $util.Long.fromBits(message.time.low >>> 0, message.time.high >>> 0, false).toBigInt();
+            else if (typeof message.time === "number")
+                object.time = options.longs === $String ? $String(message.time) : message.time;
+            else
+                object.time = options.longs === $String ? $util.Long.prototype.toString.call(message.time) : options.longs === $Number ? new $util.LongBits(message.time.low >>> 0, message.time.high >>> 0).toNumber() : message.time;
+        return object;
+    };
+
+    /**
+     * Converts this PrivateDealsV3Api to JSON.
+     * @function toJSON
+     * @memberof PrivateDealsV3Api
+     * @instance
+     * @returns {Object.<string,*>} JSON object
+     */
+    PrivateDealsV3Api.prototype.toJSON = function() {
+        return PrivateDealsV3Api.toObject(this, $protobuf.util.toJSONOptions);
+    };
+
+    return PrivateDealsV3Api;
 })();
 
 export {

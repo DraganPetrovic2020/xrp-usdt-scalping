@@ -35,6 +35,7 @@ the upstream wrapper with the same message name and field numbers, but with only
 
 | Field | Message | Channel |
 |---|---|---|
+| 306 | `PrivateDealsV3Api` | `spot@private.deals.v3.api.pb` (user data stream, via listenKey) |
 | 313 | `PublicAggreDepthsV3Api` | `spot@public.aggre.depth.v3.api.pb@(100ms\|10ms)@<SYMBOL>` |
 | 314 | `PublicAggreDealsV3Api` | `spot@public.aggre.deals.v3.api.pb@(100ms\|10ms)@<SYMBOL>` |
 | 315 | `PublicAggreBookTickerV3Api` | `spot@public.aggre.bookTicker.v3.api.pb@(100ms\|10ms)@<SYMBOL>` |

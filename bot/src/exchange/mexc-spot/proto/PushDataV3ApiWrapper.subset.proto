@@ -11,12 +11,14 @@ syntax = "proto3";
 import "PublicAggreDepthsV3Api.proto";
 import "PublicAggreDealsV3Api.proto";
 import "PublicAggreBookTickerV3Api.proto";
+import "PrivateDealsV3Api.proto";
 
 message PushDataV3ApiWrapper {
 
   string channel = 1;
 
   oneof body {
+    PrivateDealsV3Api privateDeals = 306;
     PublicAggreDepthsV3Api publicAggreDepths = 313;
     PublicAggreDealsV3Api publicAggreDeals = 314;
     PublicAggreBookTickerV3Api publicAggreBookTicker = 315;

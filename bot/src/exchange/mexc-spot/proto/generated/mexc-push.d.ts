@@ -23,6 +23,9 @@ export class PushDataV3ApiWrapper {
     /** PushDataV3ApiWrapper channel. */
     channel: string;
 
+    /** PushDataV3ApiWrapper privateDeals. */
+    privateDeals?: (PrivateDealsV3Api.$Properties|null);
+
     /** PushDataV3ApiWrapper publicAggreDepths. */
     publicAggreDepths?: (PublicAggreDepthsV3Api.$Properties|null);
 
@@ -45,7 +48,7 @@ export class PushDataV3ApiWrapper {
     sendTime?: (number|null);
 
     /** PushDataV3ApiWrapper body. */
-    body?: ("publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker");
+    body?: ("privateDeals"|"publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker");
 
     /**
      * Creates a new PushDataV3ApiWrapper instance using the specified properties.
@@ -110,6 +113,9 @@ export namespace PushDataV3ApiWrapper {
         /** PushDataV3ApiWrapper channel */
         channel?: (string|null);
 
+        /** PushDataV3ApiWrapper privateDeals */
+        privateDeals?: (PrivateDealsV3Api.$Properties|null);
+
         /** PushDataV3ApiWrapper publicAggreDepths */
         publicAggreDepths?: (PublicAggreDepthsV3Api.$Properties|null);
 
@@ -132,7 +138,7 @@ export namespace PushDataV3ApiWrapper {
         sendTime?: (number|null);
 
         /** PushDataV3ApiWrapper body */
-        body?: ("publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker");
+        body?: ("privateDeals"|"publicAggreDepths"|"publicAggreDeals"|"publicAggreBookTicker");
 
         /** Unknown fields preserved while decoding when enabled */
         $unknowns?: Uint8Array[];
@@ -141,6 +147,7 @@ export namespace PushDataV3ApiWrapper {
     /** Narrowed shape of a PushDataV3ApiWrapper. */
     type $Shape = {
       channel?: string|null;
+      privateDeals?: PrivateDealsV3Api.$Shape|null;
       publicAggreDepths?: PublicAggreDepthsV3Api.$Shape|null;
       publicAggreDeals?: PublicAggreDealsV3Api.$Shape|null;
       publicAggreBookTicker?: PublicAggreBookTickerV3Api.$Shape|null;
@@ -150,7 +157,7 @@ export namespace PushDataV3ApiWrapper {
       sendTime?: number|null;
       $unknowns?: Uint8Array[];
     } & (
-      ({ body?: undefined; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDepths"; publicAggreDepths: PublicAggreDepthsV3Api.$Shape; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDeals"; publicAggreDepths?: null; publicAggreDeals: PublicAggreDealsV3Api.$Shape; publicAggreBookTicker?: null }|{ body?: "publicAggreBookTicker"; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker: PublicAggreBookTickerV3Api.$Shape })
+      ({ body?: undefined; privateDeals?: null; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "privateDeals"; privateDeals: PrivateDealsV3Api.$Shape; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDepths"; privateDeals?: null; publicAggreDepths: PublicAggreDepthsV3Api.$Shape; publicAggreDeals?: null; publicAggreBookTicker?: null }|{ body?: "publicAggreDeals"; privateDeals?: null; publicAggreDepths?: null; publicAggreDeals: PublicAggreDealsV3Api.$Shape; publicAggreBookTicker?: null }|{ body?: "publicAggreBookTicker"; privateDeals?: null; publicAggreDepths?: null; publicAggreDeals?: null; publicAggreBookTicker: PublicAggreBookTickerV3Api.$Shape })
     );
 }
 
@@ -713,4 +720,163 @@ export namespace PublicAggreBookTickerV3Api {
 
     /** Shape of a PublicAggreBookTickerV3Api. */
     type $Shape = PublicAggreBookTickerV3Api.$Properties;
+}
+
+/**
+ * Properties of a PrivateDealsV3Api.
+ * @deprecated Use PrivateDealsV3Api.$Properties instead.
+ */
+export interface IPrivateDealsV3Api extends PrivateDealsV3Api.$Properties {
+}
+
+/** Represents a PrivateDealsV3Api. */
+export class PrivateDealsV3Api {
+
+    /**
+     * Constructs a new PrivateDealsV3Api.
+     * @param [properties] Properties to set
+     */
+    constructor(properties?: PrivateDealsV3Api.$Properties);
+
+    /** Unknown fields preserved while decoding when enabled */
+    $unknowns?: Uint8Array[];
+
+    /** PrivateDealsV3Api price. */
+    price: string;
+
+    /** PrivateDealsV3Api quantity. */
+    quantity: string;
+
+    /** PrivateDealsV3Api amount. */
+    amount: string;
+
+    /** PrivateDealsV3Api tradeType. */
+    tradeType: number;
+
+    /** PrivateDealsV3Api isMaker. */
+    isMaker: boolean;
+
+    /** PrivateDealsV3Api isSelfTrade. */
+    isSelfTrade: boolean;
+
+    /** PrivateDealsV3Api tradeId. */
+    tradeId: string;
+
+    /** PrivateDealsV3Api clientOrderId. */
+    clientOrderId: string;
+
+    /** PrivateDealsV3Api orderId. */
+    orderId: string;
+
+    /** PrivateDealsV3Api feeAmount. */
+    feeAmount: string;
+
+    /** PrivateDealsV3Api feeCurrency. */
+    feeCurrency: string;
+
+    /** PrivateDealsV3Api time. */
+    time: number;
+
+    /**
+     * Creates a new PrivateDealsV3Api instance using the specified properties.
+     * @param [properties] Properties to set
+     * @returns PrivateDealsV3Api instance
+     */
+    static create(properties: PrivateDealsV3Api.$Shape): PrivateDealsV3Api & PrivateDealsV3Api.$Shape;
+    static create(properties?: PrivateDealsV3Api.$Properties): PrivateDealsV3Api;
+
+    /**
+     * Encodes the specified PrivateDealsV3Api message. Does not implicitly {@link PrivateDealsV3Api.verify|verify} messages.
+     * @param message PrivateDealsV3Api message or plain object to encode
+     * @param [writer] Writer to encode to
+     * @returns Writer
+     */
+    static encode(message: PrivateDealsV3Api.$Properties, writer?: $protobuf.Writer): $protobuf.Writer;
+
+    /**
+     * Decodes a PrivateDealsV3Api message from the specified reader or buffer.
+     * @param reader Reader or buffer to decode from
+     * @param [length] Message length if known beforehand
+     * @returns {PrivateDealsV3Api & PrivateDealsV3Api.$Shape} PrivateDealsV3Api
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): PrivateDealsV3Api & PrivateDealsV3Api.$Shape;
+
+    /**
+     * Verifies a PrivateDealsV3Api message.
+     * @param message Plain object to verify
+     * @returns `null` if valid, otherwise the reason why it is not
+     */
+    static verify(message: { [k: string]: any }): (string|null);
+
+    /**
+     * Creates a PrivateDealsV3Api message from a plain object. Also converts values to their respective internal types.
+     * @param object Plain object
+     * @returns PrivateDealsV3Api
+     */
+    static fromObject(object: { [k: string]: any }): PrivateDealsV3Api;
+
+    /**
+     * Creates a plain object from a PrivateDealsV3Api message. Also converts values to other types if specified.
+     * @param message PrivateDealsV3Api
+     * @param [options] Conversion options
+     * @returns Plain object
+     */
+    static toObject(message: PrivateDealsV3Api, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+    /**
+     * Converts this PrivateDealsV3Api to JSON.
+     * @returns JSON object
+     */
+    toJSON(): { [k: string]: any };
+}
+
+export namespace PrivateDealsV3Api {
+
+    /** Properties of a PrivateDealsV3Api. */
+    interface $Properties {
+
+        /** PrivateDealsV3Api price */
+        price?: (string|null);
+
+        /** PrivateDealsV3Api quantity */
+        quantity?: (string|null);
+
+        /** PrivateDealsV3Api amount */
+        amount?: (string|null);
+
+        /** PrivateDealsV3Api tradeType */
+        tradeType?: (number|null);
+
+        /** PrivateDealsV3Api isMaker */
+        isMaker?: (boolean|null);
+
+        /** PrivateDealsV3Api isSelfTrade */
+        isSelfTrade?: (boolean|null);
+
+        /** PrivateDealsV3Api tradeId */
+        tradeId?: (string|null);
+
+        /** PrivateDealsV3Api clientOrderId */
+        clientOrderId?: (string|null);
+
+        /** PrivateDealsV3Api orderId */
+        orderId?: (string|null);
+
+        /** PrivateDealsV3Api feeAmount */
+        feeAmount?: (string|null);
+
+        /** PrivateDealsV3Api feeCurrency */
+        feeCurrency?: (string|null);
+
+        /** PrivateDealsV3Api time */
+        time?: (number|null);
+
+        /** Unknown fields preserved while decoding when enabled */
+        $unknowns?: Uint8Array[];
+    }
+
+    /** Shape of a PrivateDealsV3Api. */
+    type $Shape = PrivateDealsV3Api.$Properties;
 }

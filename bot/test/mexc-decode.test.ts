@@ -182,6 +182,50 @@ describe('decodePush — aggregated book ticker (body 315)', () => {
   })
 })
 
+describe('decodePush — private deals (body 306, user data stream)', () => {
+  const CH = 'spot@private.deals.v3.api.pb'
+
+  it('decodes our fill with Dec amounts, side, ids and time', () => {
+    const p = decodePush(
+      encodeUpstream({
+        channel: CH,
+        symbol: 'XRPUSD1',
+        sendTime: '1760000000900',
+        privateDeals: {
+          price: '1.3689',
+          quantity: '1.45',
+          amount: '1.984905',
+          tradeType: 1,
+          isMaker: true,
+          isSelfTrade: false,
+          tradeId: 't-1',
+          clientOrderId: 'probe3qabc',
+          orderId: 'C02__1',
+          feeAmount: '0',
+          feeCurrency: 'XRP',
+          time: '1760000000850',
+        },
+      }),
+    )
+    expect(p.symbol).toBe('XRPUSD1')
+    expect(p.body.kind).toBe('privateDeal')
+    if (p.body.kind !== 'privateDeal') return
+    expect([p.body.price, p.body.qty, p.body.amount, p.body.fee].map(toWire)).toEqual(['1.3689', '1.45', '1.984905', '0'])
+    expect(p.body).toMatchObject({ side: 'buy', isMaker: true, isSelfTrade: false, tradeId: 't-1', clientOrderId: 'probe3qabc', orderId: 'C02__1', feeCurrency: 'XRP', time: 1_760_000_000_850 })
+  })
+
+  it('maps tradeType 2 to sell and defaults a missing fee to 0', () => {
+    const p = decodePush(encodeUpstream({ channel: CH, privateDeals: { price: '1.4', quantity: '1', amount: '1.4', tradeType: 2, time: '1' } }))
+    if (p.body.kind !== 'privateDeal') throw new Error('wrong kind')
+    expect(p.body.side).toBe('sell')
+    expect(toWire(p.body.fee)).toBe('0')
+  })
+
+  it('rejects a deal without a time', () => {
+    expect(() => decodePush(encodeUpstream({ channel: CH, privateDeals: { price: '1', quantity: '1', amount: '1', tradeType: 1 } }))).toThrow(/time/)
+  })
+})
+
 describe('decodePush — unknown fields', () => {
   it('ignores unknown fields on a supported frame without changing decoded values', () => {
     const base = encodeUpstream({

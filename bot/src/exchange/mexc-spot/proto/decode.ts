@@ -57,12 +57,32 @@ export interface AggreBookTickerBody {
   version?: bigint
 }
 
+/** One of OUR fills, from the user data stream (spot@private.deals.v3.api.pb). */
+export interface PrivateDealBody {
+  kind: 'privateDeal'
+  price: Dec
+  qty: Dec
+  /** Quote amount (price × qty). */
+  amount: Dec
+  /** Our side: MEXC tradeType 1 = buy, 2 = sell. */
+  side: TradeSide
+  isMaker: boolean
+  isSelfTrade: boolean
+  tradeId: string
+  orderId: string
+  clientOrderId: string
+  fee: Dec
+  feeCurrency: string
+  /** Trade time, epoch ms (exchange clock). */
+  time: number
+}
+
 /** A body this bot does not generate code for (e.g. publicIncreaseDepths), or no body at all. */
 export interface UnsupportedBody {
   kind: 'unsupported'
 }
 
-export type PushBody = AggreDepthBody | AggreDealsBody | AggreBookTickerBody | UnsupportedBody
+export type PushBody = AggreDepthBody | AggreDealsBody | AggreBookTickerBody | PrivateDealBody | UnsupportedBody
 
 export interface DecodedPush {
   channel: string
@@ -126,6 +146,28 @@ function decodeBody(w: PushDataV3ApiWrapper): PushBody {
         kind: 'aggreDeals',
         deals: (d.deals ?? []).map(deal),
         eventType: d.eventType ?? '',
+      }
+    }
+    case 'privateDeals': {
+      const d = w.privateDeals
+      if (!d) throw new DecodeError('privateDeals body missing')
+      // proto3 non-optional int64: an absent time decodes as 0, so 0 means "missing" too.
+      const time = int64(d.time, 'privateDeals.time')
+      if (time === undefined || time <= 0) throw new DecodeError('privateDeals.time missing')
+      return {
+        kind: 'privateDeal',
+        price: dec(d.price ?? ''),
+        qty: dec(d.quantity ?? ''),
+        amount: dec(d.amount ?? ''),
+        side: tradeSide(d.tradeType),
+        isMaker: d.isMaker === true,
+        isSelfTrade: d.isSelfTrade === true,
+        tradeId: d.tradeId ?? '',
+        orderId: d.orderId ?? '',
+        clientOrderId: d.clientOrderId ?? '',
+        fee: dec(d.feeAmount || '0'),
+        feeCurrency: d.feeCurrency ?? '',
+        time,
       }
     }
     case 'publicAggreBookTicker': {
