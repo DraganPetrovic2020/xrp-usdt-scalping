@@ -39,8 +39,11 @@ class FakeEx implements ProbeExchange {
     this.signed++
     return [...this.open.values()].filter((o) => o.symbol === s)
   }
+  /** Make myTrades fail (e.g. MEXC's recvWindow error). */
+  myTradesError: string | null = null
   async myTrades(s: string) {
     this.signed++
+    if (this.myTradesError) throw new Error(this.myTradesError)
     return this.trades.filter((t) => t.symbol === s)
   }
   async freeBalance(a: string) {
@@ -55,11 +58,13 @@ class FakeEx implements ProbeExchange {
   }
 }
 
-function setup(over: Partial<V2Config> = {}, live = true) {
+const BNB: V2Pair = { symbol: 'BNBUSD1', base: 'BNB', quote: 'USD1', baseLeg: 'BNBUSDT', quoteLeg: 'USD1USDT', priceDecimals: 2, qtyDecimals: 4, minNotional: 1 }
+
+function setup(over: Partial<V2Config> = {}, live = true, pairs: V2Pair[] = [SOL]) {
   const clock = { t: 1_760_000_000_000 }
   const ex = new FakeEx()
   const logs: string[] = []
-  const engine = new MakerProbeV2({ ...DEFAULT_V2, live, ...over }, [SOL], {
+  const engine = new MakerProbeV2({ ...DEFAULT_V2, live, ...over }, pairs, {
     ex: live ? ex : null,
     marketPublic: ex,
     now: () => clock.t,
@@ -222,6 +227,33 @@ describe('maker probe v2', () => {
       clock.t += 1_000
     }
     expect(ex.placed).toHaveLength(2) // retried once the back-off expired
+  })
+
+  it('reserves quote funds for buys sent in the same tick (no second order on the same balance)', async () => {
+    const { engine, ex, clock, logs } = setup({}, true, [SOL, BNB])
+    ex.balances = { USD1: 3 } // enough for the SOL buy (~1.10) but not also the BNB buy (~1.93)
+    const feedBoth = () => {
+      engine.onTop('SOLUSDT', { bid: 110.4, ask: 110.42 })
+      engine.onTop('BNBUSDT', { bid: 742.0, ask: 742.1 })
+      engine.onTop('USD1USDT', { bid: 0.9999, ask: 1.0001 })
+      engine.onTop('SOLUSD1', { bid: 110.0, ask: 111.0 })
+      engine.onTop('BNBUSD1', { bid: 738.0, ask: 746.0 })
+    }
+    feedBoth()
+    await engine.tick()
+    await engine.flush()
+    expect(ex.placed.map((p) => p.symbol)).toEqual(['SOLUSD1']) // BNB skipped instead of sent and rejected
+    expect(logs.some((l) => /^skip BUY BNBUSD1: free USD1 3 − 1\.1024 reserved < 1\.9/.test(l))).toBe(true)
+    clock.t += 1_000
+  })
+
+  it('requests a clock re-sync after a recvWindow error', async () => {
+    const { engine, ex, feed } = setup()
+    ex.myTradesError = 'GET /api/v3/myTrades: HTTP 400 Timestamp for this request is outside of the recvWindow.'
+    feed(110.41)
+    await engine.tick()
+    expect(engine.consumeResyncRequest()).toBe(true)
+    expect(engine.consumeResyncRequest()).toBe(false) // reported once
   })
 
   it('re-cancels an order we closed locally that the exchange still lists', async () => {

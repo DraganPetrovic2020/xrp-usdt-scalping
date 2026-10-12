@@ -3,6 +3,7 @@ import {
   buyPrice,
   DEFAULT_CONFIG,
   MakerProbe,
+  measureServerOffset,
   sellPrice,
   sign,
   SignedClient,
@@ -15,6 +16,22 @@ import {
   type ProbeConfig,
   type ProbeExchange,
 } from '../tools/maker-probe.js'
+
+describe('clock offset', () => {
+  it('measures server − local at the midpoint of the round trip', async () => {
+    const times = [1_000, 1_100]
+    const fetchFn = (async () => new Response(JSON.stringify({ serverTime: 1_300 }), { status: 200 })) as unknown as typeof fetch
+    expect(await measureServerOffset(fetchFn, () => times.shift()!)).toEqual({ offsetMs: 250, rttMs: 100 })
+  })
+
+  it('SignedClient uses an offset updated after construction', () => {
+    const c = new SignedClient({ apiKey: 'k', apiSecret: 's', timeOffsetMs: 0 })
+    expect(c.buildQuery({}, 5_000)).toMatch(/timestamp=5000&/)
+    c.setTimeOffset(-262)
+    expect(c.timeOffsetMs).toBe(-262)
+    expect(c.buildQuery({}, 5_000)).toMatch(/timestamp=4738&/)
+  })
+})
 
 describe('signing', () => {
   // Vector computed independently with Python hmac AND `openssl dgst -sha256 -hmac` (both agree).

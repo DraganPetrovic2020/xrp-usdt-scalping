@@ -25,7 +25,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { MexcWsClient, mexcBookTickerChannel, mexcDealsChannel } from '../src/exchange/mexc-spot/ws-client.js'
-import { ceilTo, floorTo, mexcExchange, publicGet, SignedClient, type BookTop, type MyTrade, type ProbeExchange } from './maker-probe.js'
+import { ceilTo, floorTo, measureServerOffset, mexcExchange, publicGet, SignedClient, type BookTop, type MyTrade, type ProbeExchange } from './maker-probe.js'
 
 /* ================= config ================= */
 
@@ -166,6 +166,10 @@ export class MakerProbeV2 {
   private marketDown = false
   stopReason = ''
   readonly startedAt: number
+  /** Exchange time minus local time (ms); updated by periodic re-syncs. */
+  private serverOffsetMs: number
+  /** Set when a signed call failed on recvWindow/timestamp: the caller should re-sync the clock now. */
+  private resyncRequested = false
 
   constructor(
     readonly cfg: V2Config,
@@ -174,6 +178,7 @@ export class MakerProbeV2 {
   ) {
     this.startedAt = d.now()
     this.lastStatus = this.startedAt
+    this.serverOffsetMs = d.serverOffsetMs
     for (const p of pairs) {
       this.inventory.set(p.symbol, 0)
       this.fairLine.set(p.symbol, [])
@@ -183,6 +188,17 @@ export class MakerProbeV2 {
 
   get stopping(): boolean {
     return this.stopReason !== ''
+  }
+
+  setServerOffset(ms: number): void {
+    this.serverOffsetMs = ms
+  }
+
+  /** True once after a recvWindow/timestamp error; the caller then re-measures the clock offset. */
+  consumeResyncRequest(): boolean {
+    const r = this.resyncRequested
+    this.resyncRequested = false
+    return r
   }
 
   requestStop(reason: string): void {
@@ -220,7 +236,7 @@ export class MakerProbeV2 {
    * deals arrive within a few hundred ms, so recently closed orders are included.
    */
   onDeal(symbol: string, deal: { time: number; price: number; qty: number; side: 'buy' | 'sell' }): void {
-    const t = deal.time - this.d.serverOffsetMs
+    const t = deal.time - this.serverOffsetMs
     const isBuyerMaker = deal.side === 'sell'
     this.publicTrades.get(symbol)?.push({ t, price: deal.price, qty: deal.qty, isBuyerMaker })
     const recent = (this.recentOrders.get(symbol) ?? []).filter((o) => o.closedAt === undefined || o.closedAt >= this.d.now() - 5_000)
@@ -324,6 +340,7 @@ export class MakerProbeV2 {
       this.errorSince = null
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      if (/recvWindow|timestamp/i.test(msg)) this.resyncRequested = true
       this.errorSince ??= t
       const streak = t - this.errorSince
       this.d.log(`iteration error (streak ${(streak / 1000).toFixed(0)} s, continuing): ${msg}`)
@@ -447,8 +464,15 @@ export class MakerProbeV2 {
         if (qty > 0 && price * qty >= p.minNotional && edgeBps('BUY', price, fair) >= this.cfg.cancelEdgeBps && this.openBuyUsd() + usd <= this.cfg.maxOpenBuyUsd) {
           // Only send the order if the free quote balance covers it (no API call wasted on a sure rejection).
           const freeQuote = this.d.ex ? await this.freeBalance(p.quote, t) : Number.POSITIVE_INFINITY
-          if (freeQuote >= price * qty * 1.001) this.place(p, 'BUY', price, qty, fair, t)
-          else this.logSkip(p.symbol, t, `skip BUY ${p.symbol}: free ${p.quote} ${freeQuote} < ${(price * qty).toFixed(4)}`)
+          const reserved = this.reservedQuote(p.quote)
+          const available = freeQuote - reserved
+          if (available >= price * qty * 1.001) this.place(p, 'BUY', price, qty, fair, t)
+          else
+            this.logSkip(
+              p.symbol,
+              t,
+              `skip BUY ${p.symbol}: free ${p.quote} ${freeQuote}${reserved > 0 ? ` − ${reserved.toFixed(4)} reserved` : ''} < ${(price * qty).toFixed(4)}`,
+            )
         }
       }
       // SELL whatever inventory we hold (limited by the free balance when live).
@@ -476,6 +500,25 @@ export class MakerProbeV2 {
       this.balances = { t, free, dirty: false }
     }
     return this.balances!.free[asset] ?? 0
+  }
+
+  /**
+   * Quote funds committed to BUY orders that the balance snapshot may not reflect yet: orders still being
+   * placed, or placed within 2 s before the snapshot was taken (or after it). Without this, two pairs sharing a
+   * quote asset could both "see" the same free balance in one tick and the second order would be rejected.
+   * Conservative by design: if an order was already locked when the snapshot was taken, it is counted twice
+   * until the snapshot is refreshed (≤ 1 s later when dirty, ≤ 10 s otherwise).
+   */
+  private reservedQuote(quote: string): number {
+    if (!this.balances) return 0
+    const since = this.balances.t - 2_000
+    let sum = 0
+    for (const o of this.orders.values()) {
+      if (o.side !== 'BUY' || o.state === 'closed' || o.placedAt < since) continue
+      const p = this.pairs.find((x) => x.symbol === o.symbol)
+      if (p?.quote === quote) sum += o.price * o.qty
+    }
+    return sum
   }
 
   private markBalancesDirty(): void {
@@ -575,13 +618,13 @@ export class MakerProbeV2 {
     const ex = this.d.ex!
     for (const p of this.pairs) {
       // Ask from just before the last fill we saw (the endpoint returns a limited page).
-      const from = (this.lastFillT.get(p.symbol) ?? this.startedAt) + this.d.serverOffsetMs - 60_000
+      const from = (this.lastFillT.get(p.symbol) ?? this.startedAt) + this.serverOffsetMs - 60_000
       const ts: MyTrade[] = await ex.myTrades(p.symbol, from)
       for (const tr of ts) {
         if (this.fills.has(tr.id)) continue
         const o = [...this.orders.values()].find((x) => x.orderId === tr.orderId)
         if (!o) continue
-        const tLocal = tr.time - this.d.serverOffsetMs
+        const tLocal = tr.time - this.serverOffsetMs
         const fairAtFill = this.fairAt(p.symbol, tLocal)
         const fairBefore = this.fairAt(p.symbol, tLocal - 1_000)
         const sign = tr.isBuyer ? 1 : -1
@@ -730,6 +773,7 @@ const fmtS = (x: number | null) => (x === null || !Number.isFinite(x) ? 'n/a' : 
 
 /* ================= CLI ================= */
 
+const CLOCK_RESYNC_MS = 5 * 60_000
 const BOT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 export async function loadPairs(fetchFn: typeof fetch, symbols: string[]): Promise<V2Pair[]> {
@@ -779,8 +823,7 @@ async function main(): Promise<void> {
   const event = (e: Record<string, unknown>) => appendFileSync(path.join(dir, 'events.ndjson'), `${JSON.stringify({ t: Date.now(), ...e }, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))}\n`)
 
   const pairs = await loadPairs(fetch, symbols)
-  const { serverTime } = await publicGet<{ serverTime: number }>(fetch, '/api/v3/time')
-  const serverOffsetMs = serverTime - Date.now()
+  const { offsetMs: serverOffsetMs, rttMs } = await measureServerOffset(fetch)
   let signed: SignedClient | null = null
   if (cfg.live) {
     const envFile = path.join(BOT_ROOT, '.env')
@@ -836,9 +879,24 @@ async function main(): Promise<void> {
     await engine.start()
     ws.start()
     let lastSummary = Date.now()
+    let lastClockSync = Date.now()
+    log(`clock offset vs MEXC ${serverOffsetMs.toFixed(0)} ms (rtt ${rttMs.toFixed(0)} ms); re-synced every 5 min and after recvWindow errors`)
     while (!engine.stopping) {
       await new Promise((r) => setTimeout(r, 1_000))
       await engine.tick()
+      // The local clock drifts (and Windows may step it); keep signed timestamps inside MEXC's recvWindow.
+      if (engine.consumeResyncRequest() || Date.now() - lastClockSync >= CLOCK_RESYNC_MS) {
+        lastClockSync = Date.now()
+        try {
+          const m = await measureServerOffset(fetch)
+          const prev = signed?.timeOffsetMs ?? serverOffsetMs
+          signed?.setTimeOffset(m.offsetMs)
+          engine.setServerOffset(m.offsetMs)
+          if (Math.abs(m.offsetMs - prev) >= 50) log(`clock re-sync: offset ${prev.toFixed(0)} → ${m.offsetMs.toFixed(0)} ms (rtt ${m.rttMs.toFixed(0)} ms)`)
+        } catch (err) {
+          log(`clock re-sync failed (will retry): ${String(err)}`)
+        }
+      }
       if (Date.now() - lastSummary >= cfg.statusEveryMs) {
         lastSummary = Date.now()
         writeSummary()

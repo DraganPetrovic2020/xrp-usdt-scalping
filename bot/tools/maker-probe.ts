@@ -60,9 +60,20 @@ export interface SignedClientOptions {
 export class SignedClient {
   private readonly fetchFn: typeof fetch
   private readonly baseUrl: string
+  /** Server time minus local time (ms); adjustable because the local clock drifts during long runs. */
+  private offsetMs: number
   constructor(private readonly o: SignedClientOptions) {
     this.fetchFn = o.fetchFn ?? fetch
     this.baseUrl = o.baseUrl ?? BASE_URL
+    this.offsetMs = o.timeOffsetMs ?? 0
+  }
+
+  setTimeOffset(ms: number): void {
+    this.offsetMs = ms
+  }
+
+  get timeOffsetMs(): number {
+    return this.offsetMs
   }
 
   /** Builds query = params (insertion order) + recvWindow + timestamp, then appends &signature=… */
@@ -70,7 +81,7 @@ export class SignedClient {
     const qs = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) if (v !== undefined) qs.append(k, String(v))
     qs.append('recvWindow', String(this.o.recvWindow ?? 5_000))
-    qs.append('timestamp', String(Math.round(now + (this.o.timeOffsetMs ?? 0))))
+    qs.append('timestamp', String(Math.round(now + this.offsetMs)))
     const total = qs.toString()
     return `${total}&signature=${sign(total, this.o.apiSecret)}`
   }
@@ -95,6 +106,14 @@ export class SignedClient {
     }
     return body as T
   }
+}
+
+/** Server time minus local time, estimated at the midpoint of the request's round trip. */
+export async function measureServerOffset(fetchFn: typeof fetch = fetch, now: () => number = Date.now): Promise<{ offsetMs: number; rttMs: number }> {
+  const t0 = now()
+  const { serverTime } = await publicGet<{ serverTime: number }>(fetchFn, '/api/v3/time')
+  const t1 = now()
+  return { offsetMs: serverTime - (t0 + t1) / 2, rttMs: t1 - t0 }
 }
 
 export async function publicGet<T>(fetchFn: typeof fetch, p: string): Promise<T> {
