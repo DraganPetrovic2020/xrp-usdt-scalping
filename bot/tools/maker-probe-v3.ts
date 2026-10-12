@@ -1,0 +1,1230 @@
+/**
+ * Maker probe v3 — XRP-only two-sided quoting with a REAL hedge on XRPUSDT
+ * (LIVE-CAPABLE ANALYSIS TOOL — plain numbers; not a bot module).
+ *
+ *   pnpm --filter @xrp/bot maker-probe-v3            # dry run: paper fills from public prints, paper hedges
+ *   pnpm --filter @xrp/bot maker-probe-v3 --live     # real quotes + real MARKET hedges on XRPUSDT
+ *       [--hours 4] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5]
+ *
+ * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
+ * on XRPUSD1 / XRPUSDC can be hedged for ~0.8 bps (half-spreads) instead of ~5.5 bps.
+ *
+ * Quoting (from v2): fair = mid(XRPUSDT) / mid(QUOTEUSDT) from the 100 ms book-ticker stream; post-only bid at
+ * fair·(1−m) and ask at fair·(1+m), kept inside the spread; cancelled IMMEDIATELY when the edge vs the current fair
+ * leaves [cancelEdgeBps, tooFarEdgeBps], or when data is stale / a stream is down.
+ *
+ * Hedge: our fills arrive on the private user-data stream (spot@private.deals.v3.api.pb, listenKey; myTrades polling
+ * is the backup). Net XRP exposure vs the starting inventory is hedged with a MARKET order on XRPUSDT — the ONLY
+ * market order in the code base, hard-coded to that symbol — once ≥ minHedgeUsd, capped at the exposure and at
+ * maxHedgeUsd. Hedges in flight count toward exposure (no double hedge); an unconfirmed hedge is checked by
+ * clientOrderId before any retry.
+ *
+ * Kill switches: fee guard (tradeFee every 30 min; any taker > 0 on the route → stop, "fee regime changed"),
+ * exposure > maxExposureUsd for > maxExposureMs → cancel quotes, realised loss < −lossLimitUsd → stop, private
+ * stream down → cancel quotes, hedge failing after retries → stop. Cleanup cancels quotes and flattens exposure.
+ *
+ * Pre-registered verdict: ≥ 30 hedged round trips, mean realised P&L per round trip > 0, total > 0, no exposure breach.
+ *
+ * Writes bot/data/probes-v3/<UTC timestamp>/{events.ndjson, session.log, summary.json}.
+ */
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import { MexcWsClient, mexcBookTickerChannel, mexcDealsChannel } from '../src/exchange/mexc-spot/ws-client.js'
+import { parseTradeFee, type AccountFee } from './fee-check.js'
+import { ceilTo, floorTo, measureServerOffset, mexcExchange, publicGet, SignedClient, type BookTop, type MyTrade, type ProbeExchange } from './maker-probe.js'
+import { edgeBps, loadPairs, type V2Pair } from './maker-probe-v2.js'
+
+/* ================= exchange additions ================= */
+
+export const HEDGE_SYMBOL = 'XRPUSDT'
+export const PRIVATE_DEALS_CHANNEL = 'spot@private.deals.v3.api.pb'
+
+type Side = 'BUY' | 'SELL'
+
+export interface V3Exchange extends ProbeExchange {
+  /** MARKET order on XRPUSDT only (symbol is not a parameter). */
+  placeHedgeMarket(r: { side: Side; quantity: string; clientOrderId: string }): Promise<{ orderId: string }>
+  /** null when the exchange does not know the order (never reached it). */
+  orderStatus(symbol: string, clientOrderId: string): Promise<{ status: string; executedQty: number; orderId: string } | null>
+  tradeFee(symbol: string): Promise<AccountFee>
+  createListenKey(): Promise<string>
+  keepAliveListenKey(key: string): Promise<void>
+  closeListenKey(key: string): Promise<void>
+}
+
+export function mexcV3Exchange(fetchFn: typeof fetch, signed: SignedClient): V3Exchange {
+  const base = mexcExchange(fetchFn, signed)
+  return {
+    ...base,
+    async placeHedgeMarket(r) {
+      // The ONLY market order in this code base. Symbol is a constant, never caller-supplied.
+      const res = await signed.request<{ orderId: string }>('POST', '/api/v3/order', {
+        symbol: HEDGE_SYMBOL,
+        side: r.side,
+        type: 'MARKET',
+        quantity: r.quantity,
+        newClientOrderId: r.clientOrderId,
+      })
+      return { orderId: String(res.orderId) }
+    },
+    async orderStatus(symbol, clientOrderId) {
+      try {
+        const o = await signed.request<Record<string, unknown>>('GET', '/api/v3/order', { symbol, origClientOrderId: clientOrderId })
+        return { status: String(o.status), executedQty: Number(o.executedQty ?? 0), orderId: String(o.orderId ?? '') }
+      } catch (err) {
+        if (/not exist|-2013|unknown order/i.test(String(err))) return null
+        throw err
+      }
+    },
+    async tradeFee(symbol) {
+      return parseTradeFee(symbol, await signed.request('GET', '/api/v3/tradeFee', { symbol }))
+    },
+    async createListenKey() {
+      return (await signed.request<{ listenKey: string }>('POST', '/api/v3/userDataStream')).listenKey
+    },
+    async keepAliveListenKey(listenKey) {
+      await signed.request('PUT', '/api/v3/userDataStream', { listenKey })
+    },
+    async closeListenKey(listenKey) {
+      await signed.request('DELETE', '/api/v3/userDataStream', { listenKey })
+    },
+  }
+}
+
+/* ================= config ================= */
+
+export interface HedgeSpec {
+  symbol: string
+  qtyDecimals: number
+  minNotional: number
+}
+
+export interface V3Config {
+  live: boolean
+  durationMs: number
+  orderUsd: number
+  marginBps: number
+  cancelEdgeBps: number
+  tooFarEdgeBps: number
+  placeThrottleMs: number
+  staleDataMs: number
+  minHedgeUsd: number
+  maxHedgeUsd: number
+  hedgeMaxSpreadBps: number
+  hedgeMaxWaitMs: number
+  hedgeConfirmTimeoutMs: number
+  hedgeMaxRetries: number
+  maxExposureUsd: number
+  maxExposureMs: number
+  lossLimitUsd: number
+  maxFilledUsd: number
+  feeGuardEveryMs: number
+  myTradesPollMs: number
+  reconcileMs: number
+  statusEveryMs: number
+  maxErrorStreakMs: number
+  minRoundTrips: number
+}
+
+export const DEFAULT_V3: V3Config = {
+  live: false,
+  durationMs: 4 * 3_600_000,
+  orderUsd: 2,
+  marginBps: 5,
+  cancelEdgeBps: 2.5,
+  tooFarEdgeBps: 15,
+  placeThrottleMs: 2_000,
+  staleDataMs: 3_000,
+  minHedgeUsd: 1.05,
+  maxHedgeUsd: 5,
+  hedgeMaxSpreadBps: 10,
+  hedgeMaxWaitMs: 5_000,
+  hedgeConfirmTimeoutMs: 5_000,
+  hedgeMaxRetries: 3,
+  maxExposureUsd: 3,
+  maxExposureMs: 10_000,
+  lossLimitUsd: 1,
+  maxFilledUsd: 200,
+  feeGuardEveryMs: 30 * 60_000,
+  myTradesPollMs: 5_000,
+  reconcileMs: 15_000,
+  statusEveryMs: 60_000,
+  maxErrorStreakMs: 180_000,
+  minRoundTrips: 30,
+}
+
+export const V3_PAIRS = ['XRPUSD1', 'XRPUSDC']
+/** Symbols whose fees the fee guard checks: hedge leg, stablecoin legs, and the quoted pairs. */
+export const FEE_GUARD_SYMBOLS = ['XRPUSDT', 'USD1USDT', 'USDCUSDT', 'XRPUSD1', 'XRPUSDC']
+
+/* ================= engine ================= */
+
+type QuoteState = 'placing' | 'open' | 'cancelling' | 'closed'
+
+interface Quote {
+  clientOrderId: string
+  orderId?: string
+  symbol: string
+  side: Side
+  price: number
+  qty: number
+  placedAt: number
+  openAt?: number
+  closedAt?: number
+  state: QuoteState
+  cancelReason?: string
+  cancelRequestedAt?: number
+}
+
+interface Hedge {
+  clientOrderId: string
+  orderId?: string
+  side: Side
+  qty: number
+  executed: number
+  placedAt: number
+  state: 'sending' | 'sent' | 'done' | 'failed'
+}
+
+/** One of our fills, normalised from the private stream or myTrades. side = OUR side. */
+export interface OwnFill {
+  symbol: string
+  orderId: string
+  clientOrderId?: string
+  side: Side
+  price: number
+  qty: number
+  fee: number
+  feeCurrency: string
+  isMaker: boolean
+  /** Exchange time (ms). */
+  time: number
+  source: 'stream' | 'rest' | 'paper'
+}
+
+interface QuoteFillRec {
+  key: string
+  symbol: string
+  side: Side
+  price: number
+  qty: number
+  /** USD per unit of the quote asset at fill time. */
+  quoteUsd: number
+  t: number
+  fairAtFill: number | null
+  fairMove1sBps: number | null
+  raceLost: boolean
+  xrpUsdtMidAtFill: number | null
+  remaining: number
+  pnlUsd: number
+  hedgeNotionalUsd: number
+  hedgeDoneAt?: number
+}
+
+export interface RoundTrip {
+  symbol: string
+  side: Side
+  usd: number
+  pnlUsd: number
+  pnlBps: number
+  edgeAtFillBps: number | null
+  hedgeDelayMs: number
+  hedgeSlippageBps: number | null
+  jump: boolean
+  raceLost: boolean
+}
+
+export interface V3Deps {
+  /** null = dry run (paper quotes, paper fills from public prints, paper hedges). */
+  ex: V3Exchange | null
+  marketPublic: Pick<ProbeExchange, 'bookTop'>
+  now: () => number
+  log: (msg: string) => void
+  event: (e: Record<string, unknown>) => void
+  serverOffsetMs: number
+}
+
+export class MakerProbeV3 {
+  private readonly tops = new Map<string, { top: BookTop; t: number }>()
+  private readonly fairLine = new Map<string, { t: number; fair: number }[]>()
+  private readonly quotes = new Map<string, Quote>()
+  private readonly hedges = new Map<string, Hedge>()
+  private readonly seenFills = new Set<string>()
+  /** Total filled quantity per order id — a fill that would exceed the order's size is a duplicate. */
+  private readonly filledByOrder = new Map<string, number>()
+  private duplicatesIgnored = 0
+  private readonly quoteFills: QuoteFillRec[] = []
+  readonly roundTrips: RoundTrip[] = []
+  private readonly lastPlace = new Map<string, number>()
+  private readonly backoffUntil = new Map<string, number>()
+  private readonly lastSkipLog = new Map<string, number>()
+  private readonly cancelReasons = new Map<string, number>()
+  private readonly cancelLatencies: number[] = []
+  private readonly pending = new Set<Promise<unknown>>()
+  private readonly lastFillT = new Map<string, number>()
+  private balances: { t: number; free: Record<string, number>; dirty: boolean } | null = null
+  private seq = 0
+  /** XRP vs the starting inventory: + = we hold extra XRP (from buy fills), − = we are short of it. */
+  exposureXrp = 0
+  /** Expected exposure change from hedges sent but not yet (fully) confirmed. */
+  private pendingHedgeXrp = 0
+  private hedgeWaitSince: number | null = null
+  /** Exchange time of the latest quote fill (paper hedges are stamped no earlier than this). */
+  private lastQuoteFillExchTime = 0
+  private hedgeFailures = 0
+  private exposureOverSince: number | null = null
+  private exposureBlocked = false
+  private exposureBreaches = 0
+  private maxExposureUsdSeen = 0
+  private exposureUsdMs = 0
+  private lastExposureSample: number
+  private realizedUsd = 0
+  private feesUsd = 0
+  private filledUsd = 0
+  private missedByStream = 0
+  private privateUp: boolean
+  private marketDown = false
+  private lastMyTrades = Number.NEGATIVE_INFINITY
+  private lastReconcile = Number.NEGATIVE_INFINITY
+  private lastFeeGuard = Number.NEGATIVE_INFINITY
+  private lastStatus: number
+  private errorSince: number | null = null
+  private resyncRequested = false
+  private serverOffsetMs: number
+  feeRegimeChanged = false
+  stopReason = ''
+  readonly startedAt: number
+
+  constructor(
+    readonly cfg: V3Config,
+    readonly pairs: V2Pair[],
+    readonly hedge: HedgeSpec,
+    private readonly d: V3Deps,
+  ) {
+    this.startedAt = d.now()
+    this.lastStatus = this.startedAt
+    this.lastExposureSample = this.startedAt
+    this.serverOffsetMs = d.serverOffsetMs
+    this.privateUp = !d.ex // the paper engine has no private stream
+    for (const p of pairs) this.fairLine.set(p.symbol, [])
+  }
+
+  get stopping(): boolean {
+    return this.stopReason !== ''
+  }
+
+  requestStop(reason: string): void {
+    if (this.stopping) return
+    this.stopReason = reason
+    this.d.log(`stop requested: ${reason}`)
+  }
+
+  setServerOffset(ms: number): void {
+    this.serverOffsetMs = ms
+  }
+
+  consumeResyncRequest(): boolean {
+    const r = this.resyncRequested
+    this.resyncRequested = false
+    return r
+  }
+
+  channels(): string[] {
+    const syms = new Set<string>([this.hedge.symbol])
+    for (const p of this.pairs) [p.symbol, p.baseLeg, p.quoteLeg].forEach((s) => syms.add(s))
+    return [...[...syms].map((s) => mexcBookTickerChannel(s)), ...this.pairs.map((p) => mexcDealsChannel(p.symbol))]
+  }
+
+  /* ---------- market data ---------- */
+
+  onTop(symbol: string, top: BookTop): void {
+    if (!(top.bid > 0 && top.ask > top.bid)) return
+    const t = this.d.now()
+    this.tops.set(symbol, { top, t })
+    for (const p of this.pairs) {
+      if (p.symbol !== symbol && p.baseLeg !== symbol && p.quoteLeg !== symbol) continue
+      const fair = this.currentFair(p)
+      if (fair === null) continue
+      const line = this.fairLine.get(p.symbol)!
+      if (line.at(-1)?.fair !== fair) line.push({ t, fair })
+      this.react(p, fair)
+    }
+    if (symbol === this.hedge.symbol && this.netExposure() !== 0) this.maybeHedge()
+  }
+
+  /** Public deal on a quoted pair. In the paper engine, a print at/through a resting quote fills it. */
+  onDeal(symbol: string, deal: { time: number; price: number; qty: number; side: 'buy' | 'sell' }): void {
+    if (this.d.ex) return
+    const t = deal.time - this.serverOffsetMs
+    for (const q of [...this.quotes.values()]) {
+      if (q.symbol !== symbol || q.state !== 'open' || q.openAt === undefined || t < q.openAt) continue
+      const hits = q.side === 'BUY' ? deal.side === 'sell' && deal.price <= q.price : deal.side === 'buy' && deal.price >= q.price
+      if (!hits) continue
+      const qty = Math.min(q.qty, deal.qty)
+      this.closeQuote(q, 'paper fill')
+      this.onOwnFill({ symbol, orderId: q.clientOrderId, clientOrderId: q.clientOrderId, side: q.side, price: q.price, qty, fee: 0, feeCurrency: '', isMaker: true, time: deal.time, source: 'paper' })
+    }
+  }
+
+  setMarketDown(down: boolean, reason: string): void {
+    if (down === this.marketDown) return
+    this.marketDown = down
+    this.d.log(`market data ${down ? 'DOWN' : 'up'}: ${reason}`)
+    if (down) this.cancelAllQuotes('market data down')
+  }
+
+  setPrivateUp(up: boolean, reason: string): void {
+    if (up === this.privateUp) return
+    this.privateUp = up
+    this.d.log(`private stream ${up ? 'up' : 'DOWN'}: ${reason}`)
+    if (!up) this.cancelAllQuotes('private stream down')
+  }
+
+  private react(p: V2Pair, fair: number): void {
+    for (const q of this.quotes.values()) {
+      if (q.symbol !== p.symbol || q.state !== 'open') continue
+      const e = edgeBps(q.side, q.price, fair)
+      if (e < this.cfg.cancelEdgeBps) this.cancelQuote(q, 'edge below threshold')
+      else if (e > this.cfg.tooFarEdgeBps) this.cancelQuote(q, 'too far from fair')
+    }
+  }
+
+  private currentFair(p: V2Pair): number | null {
+    const a = this.tops.get(p.baseLeg)
+    const b = this.tops.get(p.quoteLeg)
+    return a && b ? mid(a.top) / mid(b.top) : null
+  }
+
+  private fresh(symbols: string[], t: number): boolean {
+    return symbols.every((s) => {
+      const x = this.tops.get(s)
+      return x !== undefined && t - x.t <= this.cfg.staleDataMs
+    })
+  }
+
+  private fairAt(symbol: string, t: number): number | null {
+    const line = this.fairLine.get(symbol)
+    if (!line?.length) return null
+    let lo = 0
+    let hi = line.length - 1
+    let ans = -1
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1
+      if (line[m]!.t <= t) {
+        ans = m
+        lo = m + 1
+      } else hi = m - 1
+    }
+    return ans >= 0 ? line[ans]!.fair : null
+  }
+
+  private hedgeMid(): number | null {
+    const x = this.tops.get(this.hedge.symbol)
+    return x ? mid(x.top) : null
+  }
+
+  private quoteUsd(p: V2Pair): number {
+    const q = this.tops.get(p.quoteLeg)
+    return q ? mid(q.top) : 1
+  }
+
+  /* ---------- fills and hedging ---------- */
+
+  /** Our fill (quote or hedge). Idempotent: the same fill from the stream and from myTrades is counted once. */
+  onOwnFill(f: OwnFill): void {
+    const key = `${f.orderId}|${f.time}|${f.price}|${f.qty}`
+    if (this.seenFills.has(key)) return
+    const h = [...this.hedges.values()].find((x) => (x.orderId !== undefined && x.orderId === f.orderId) || (f.clientOrderId !== undefined && x.clientOrderId === f.clientOrderId))
+    const q = [...this.quotes.values()].find((x) => (x.orderId !== undefined && x.orderId === f.orderId) || (f.clientOrderId !== undefined && x.clientOrderId === f.clientOrderId))
+    const ours = f.symbol === this.hedge.symbol ? h : q
+    // Unknown order: possibly ours before its placement response arrived. Do NOT mark it seen, so a later poll
+    // (once the order id is known) can still match it. Manual trades simply stay unmatched.
+    if (!ours) return
+    // Safety net against double counting (stream + REST in different formats): never exceed the order's size.
+    const size = ours.qty
+    const already = this.filledByOrder.get(f.orderId) ?? 0
+    if (already + f.qty > size + 1e-9) {
+      this.seenFills.add(key)
+      this.duplicatesIgnored++
+      this.d.log(`ignored fill on ${f.symbol} order ${f.orderId}: would exceed order size (${already} + ${f.qty} > ${size}) — duplicate`)
+      return
+    }
+    this.filledByOrder.set(f.orderId, already + f.qty)
+    this.seenFills.add(key)
+    if (f.source === 'rest') this.missedByStream++
+    const t = f.time - this.serverOffsetMs
+    this.lastFillT.set(f.symbol, Math.max(this.lastFillT.get(f.symbol) ?? 0, t))
+    this.markBalancesDirty()
+    const signed = f.side === 'BUY' ? f.qty : -f.qty
+    this.feesUsd += this.feeUsd(f)
+    this.realizedUsd -= this.feeUsd(f)
+
+    // Hedge fill?
+    if (f.symbol === this.hedge.symbol && h) {
+      h.executed += f.qty
+      this.exposureXrp += signed
+      this.pendingHedgeXrp -= signed
+      if (h.executed >= h.qty - 1e-9) h.state = 'done'
+      this.allocateHedge(f, t)
+      this.d.event({ type: 'hedgeFill', ...f, t })
+      this.d.log(`HEDGE FILL ${f.side} ${f.qty} ${f.symbol} @ ${f.price} (${f.source}); exposure ${this.exposureXrp.toFixed(4)} XRP`)
+      return
+    }
+
+    // Quote fill.
+    const p = this.pairs.find((x) => x.symbol === f.symbol)
+    if (!q || !p) return
+    const fair = this.fairAt(p.symbol, t)
+    const fairBefore = this.fairAt(p.symbol, t - 1_000)
+    const sign = f.side === 'BUY' ? 1 : -1
+    const rec: QuoteFillRec = {
+      key,
+      symbol: p.symbol,
+      side: f.side,
+      price: f.price,
+      qty: f.qty,
+      quoteUsd: this.quoteUsd(p),
+      t,
+      fairAtFill: fair,
+      fairMove1sBps: fair !== null && fairBefore !== null ? (sign * (fair - fairBefore) * 1e4) / fairBefore : null,
+      raceLost: q.cancelRequestedAt !== undefined && q.cancelRequestedAt <= t + 250,
+      xrpUsdtMidAtFill: this.hedgeMid(),
+      remaining: f.qty,
+      pnlUsd: 0,
+      hedgeNotionalUsd: 0,
+    }
+    this.quoteFills.push(rec)
+    this.lastQuoteFillExchTime = Math.max(this.lastQuoteFillExchTime, f.time)
+    this.exposureXrp += signed
+    this.filledUsd += f.price * f.qty * rec.quoteUsd
+    this.d.event({ type: 'quoteFill', ...f, t, fairAtFill: fair, fairMove1sBps: rec.fairMove1sBps, raceLost: rec.raceLost })
+    this.d.log(
+      `FILL ${p.symbol} ${f.side} ${f.qty} @ ${f.price} (${f.source}; edge ${fair === null ? 'n/a' : edgeBps(f.side, f.price, fair).toFixed(1)} bps, ` +
+        `fair 1s before ${fmtS(rec.fairMove1sBps)} bps${rec.raceLost ? ', RACE LOST' : ''}); exposure ${this.exposureXrp.toFixed(4)} XRP`,
+    )
+    this.maybeHedge()
+  }
+
+  /** Match a hedge execution FIFO against quote fills of the opposite direction; realise P&L per matched quantity. */
+  private allocateHedge(f: OwnFill, t: number): void {
+    let left = f.qty
+    for (const r of this.quoteFills) {
+      if (left <= 1e-12) break
+      if (r.remaining <= 1e-12) continue
+      // A BUY on the thin pair is hedged by a SELL on XRPUSDT, and vice versa.
+      if ((r.side === 'BUY') === (f.side === 'BUY')) continue
+      const take = Math.min(left, r.remaining)
+      const thinUsd = r.price * r.quoteUsd
+      const pnl = r.side === 'BUY' ? take * (f.price - thinUsd) : take * (thinUsd - f.price)
+      r.pnlUsd += pnl
+      r.hedgeNotionalUsd += take * f.price
+      r.remaining -= take
+      left -= take
+      this.realizedUsd += pnl
+      if (r.remaining <= 1e-12) {
+        r.hedgeDoneAt = t
+        const usd = r.qty * thinUsd
+        const hedgePx = r.hedgeNotionalUsd / r.qty
+        this.roundTrips.push({
+          symbol: r.symbol,
+          side: r.side,
+          usd,
+          pnlUsd: r.pnlUsd,
+          pnlBps: (r.pnlUsd / usd) * 1e4,
+          edgeAtFillBps: r.fairAtFill === null ? null : edgeBps(r.side, r.price, r.fairAtFill),
+          hedgeDelayMs: t - r.t,
+          hedgeSlippageBps: r.xrpUsdtMidAtFill === null ? null : ((r.side === 'BUY' ? r.xrpUsdtMidAtFill - hedgePx : hedgePx - r.xrpUsdtMidAtFill) / r.xrpUsdtMidAtFill) * 1e4,
+          jump: r.fairMove1sBps !== null && r.fairMove1sBps < -5,
+          raceLost: r.raceLost,
+        })
+        this.d.event({ type: 'roundTrip', ...this.roundTrips.at(-1)! })
+      }
+    }
+  }
+
+  private netExposure(): number {
+    return this.exposureXrp + this.pendingHedgeXrp
+  }
+
+  private hedgeInFlight(): boolean {
+    return [...this.hedges.values()].some((h) => h.state === 'sending' || h.state === 'sent')
+  }
+
+  /** Send a hedge if net exposure (incl. hedges in flight) is worth ≥ minHedgeUsd. Never more than the exposure. */
+  maybeHedge(): void {
+    if (this.hedgeInFlight()) return
+    const midPx = this.hedgeMid()
+    const x = this.tops.get(this.hedge.symbol)
+    if (midPx === null || !x) return
+    const exp = this.netExposure()
+    if (Math.abs(exp) * midPx < this.cfg.minHedgeUsd) return
+    const t = this.d.now()
+    const spread = ((x.top.ask - x.top.bid) / midPx) * 1e4
+    if (spread > this.cfg.hedgeMaxSpreadBps) {
+      this.hedgeWaitSince ??= t
+      if (t - this.hedgeWaitSince < this.cfg.hedgeMaxWaitMs) return
+    }
+    this.hedgeWaitSince = null
+    const qty = floorTo(Math.min(Math.abs(exp), this.cfg.maxHedgeUsd / midPx), this.hedge.qtyDecimals)
+    if (qty <= 0 || qty * midPx < this.hedge.minNotional) return
+    const side: Side = exp > 0 ? 'SELL' : 'BUY'
+    const h: Hedge = { clientOrderId: `probe3h${Date.now().toString(36)}${(this.seq++).toString(36)}`, side, qty, executed: 0, placedAt: t, state: 'sending' }
+    this.hedges.set(h.clientOrderId, h)
+    this.pendingHedgeXrp += side === 'SELL' ? -qty : qty
+    this.d.event({ type: 'hedgeSend', clientOrderId: h.clientOrderId, side, qty, mid: midPx, at: t })
+    if (!this.d.ex) {
+      // Paper hedge: immediate fill at the touch, stamped on the exchange clock no earlier than the fill it hedges
+      // (paper fills carry exchange time; mixing in the local clock would make delays meaningless).
+      h.state = 'sent'
+      const time = Math.max(t + this.serverOffsetMs, this.lastQuoteFillExchTime)
+      this.onOwnFill({ symbol: this.hedge.symbol, orderId: h.clientOrderId, clientOrderId: h.clientOrderId, side, price: side === 'SELL' ? x.top.bid : x.top.ask, qty, fee: 0, feeCurrency: '', isMaker: false, time, source: 'paper' })
+      return
+    }
+    const ex = this.d.ex
+    this.track(
+      ex.placeHedgeMarket({ side, quantity: qty.toFixed(this.hedge.qtyDecimals), clientOrderId: h.clientOrderId }).then(
+        ({ orderId }) => {
+          h.orderId = orderId
+          if (h.state === 'sending') h.state = 'sent'
+        },
+        (err: unknown) => this.onHedgeSendFailed(h, String(err)),
+      ),
+    )
+  }
+
+  private onHedgeSendFailed(h: Hedge, err: string): void {
+    // A timeout may still have reached the exchange: confirmHedges() checks the order before any resend.
+    if (/abort|timeout/i.test(err)) {
+      h.state = 'sent'
+      this.d.log(`hedge ${h.clientOrderId} send timed out; will confirm by clientOrderId before any retry`)
+      return
+    }
+    this.failHedge(h, err)
+  }
+
+  private failHedge(h: Hedge, why: string): void {
+    h.state = 'failed'
+    const remaining = h.qty - h.executed
+    this.pendingHedgeXrp -= h.side === 'SELL' ? -remaining : remaining
+    this.hedgeFailures++
+    this.d.log(`HEDGE FAILED ${h.side} ${h.qty} (${this.hedgeFailures}/${this.cfg.hedgeMaxRetries}): ${why}`)
+    this.d.event({ type: 'hedgeFailed', clientOrderId: h.clientOrderId, why })
+    if (this.hedgeFailures >= this.cfg.hedgeMaxRetries) {
+      this.cancelAllQuotes('hedge failing')
+      this.requestStop(`hedge failed ${this.hedgeFailures} times: ${why}`)
+    }
+  }
+
+  /** For hedges sent > confirm timeout ago and not fully executed: ask the exchange before doing anything else. */
+  private async confirmHedges(t: number): Promise<void> {
+    const ex = this.d.ex
+    if (!ex) return
+    for (const h of this.hedges.values()) {
+      if (h.state !== 'sent' || t - h.placedAt < this.cfg.hedgeConfirmTimeoutMs) continue
+      const st = await ex.orderStatus(this.hedge.symbol, h.clientOrderId)
+      if (st?.orderId && !h.orderId) h.orderId = st.orderId // a timed-out send that did reach the exchange
+      if (st === null || st.status === 'CANCELED' || st.status === 'REJECTED' || st.status === 'EXPIRED') {
+        // Never executed (or only partly; myTrades will deliver what did): release the rest and retry.
+        if (st && st.executedQty > h.executed) await this.pollMyTrades()
+        this.failHedge(h, st === null ? 'order unknown to the exchange' : `status ${st.status}`)
+      } else if (st.status === 'FILLED' && h.executed < st.executedQty - 1e-9) {
+        await this.pollMyTrades() // the deal is there; fetch it rather than guessing a price
+      }
+    }
+  }
+
+  private feeUsd(f: OwnFill): number {
+    if (!f.fee) return 0
+    if (f.feeCurrency === 'USDT') return f.fee
+    if (f.feeCurrency === 'XRP') return f.fee * (this.hedgeMid() ?? 0)
+    const p = this.pairs.find((x) => x.quote === f.feeCurrency)
+    return p ? f.fee * this.quoteUsd(p) : f.fee
+  }
+
+  /* ---------- periodic work ---------- */
+
+  async start(): Promise<void> {
+    const ex = this.d.ex
+    if (!ex) return
+    await this.feeGuard(this.d.now())
+    for (const sym of [...this.pairs.map((p) => p.symbol), this.hedge.symbol]) {
+      for (const o of await ex.openOrders(sym)) {
+        if (!o.clientOrderId?.startsWith('probe')) continue
+        this.d.log(`cancelling leftover ${o.clientOrderId} on ${sym}`)
+        await ex.cancel(sym, o.clientOrderId)
+      }
+    }
+  }
+
+  async tick(): Promise<void> {
+    const t = this.d.now()
+    try {
+      this.sampleExposure(t)
+      for (const p of this.pairs) if (!this.fresh([p.symbol, p.baseLeg, p.quoteLeg], t)) this.cancelQuotesOf(p.symbol, 'stale market data')
+      if (this.d.ex) {
+        if (t - this.lastFeeGuard >= this.cfg.feeGuardEveryMs) await this.feeGuard(t)
+        if (t - this.lastMyTrades >= this.cfg.myTradesPollMs) {
+          await this.pollMyTrades()
+          this.lastMyTrades = t
+        }
+        if (t - this.lastReconcile >= this.cfg.reconcileMs) {
+          await this.reconcile()
+          this.lastReconcile = t
+        }
+        await this.confirmHedges(t)
+      }
+      this.maybeHedge()
+      if (!this.stopping && !this.marketDown && this.privateUp && !this.exposureBlocked) await this.placeWanted(t)
+      this.errorSince = null
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (/recvWindow|timestamp/i.test(msg)) this.resyncRequested = true
+      this.errorSince ??= t
+      const streak = t - this.errorSince
+      this.d.log(`iteration error (streak ${(streak / 1000).toFixed(0)} s, continuing): ${msg}`)
+      if (streak >= this.cfg.maxErrorStreakMs) this.requestStop(`errors persisted ${(streak / 1000).toFixed(0)} s: ${msg}`)
+    }
+    if (this.realizedUsd < -this.cfg.lossLimitUsd) this.requestStop(`loss limit: realised ${this.realizedUsd.toFixed(4)} USD < −${this.cfg.lossLimitUsd}`)
+    if (this.filledUsd >= this.cfg.maxFilledUsd) this.requestStop(`cumulative filled notional $${this.filledUsd.toFixed(2)} ≥ cap $${this.cfg.maxFilledUsd}`)
+    if (t - this.startedAt >= this.cfg.durationMs) this.requestStop('duration elapsed')
+    if (t - this.lastStatus >= this.cfg.statusEveryMs) {
+      this.lastStatus = t
+      this.d.log(this.statusLine())
+    }
+  }
+
+  /** Exposure watchdog: over the cap for too long → cancel quotes and pause quoting until hedged back down. */
+  private sampleExposure(t: number): void {
+    const midPx = this.hedgeMid()
+    if (midPx === null) return
+    const usd = Math.abs(this.exposureXrp) * midPx
+    this.exposureUsdMs += usd * (t - this.lastExposureSample)
+    this.lastExposureSample = t
+    this.maxExposureUsdSeen = Math.max(this.maxExposureUsdSeen, usd)
+    if (usd > this.cfg.maxExposureUsd) {
+      this.exposureOverSince ??= t
+      if (!this.exposureBlocked && t - this.exposureOverSince > this.cfg.maxExposureMs) {
+        this.exposureBlocked = true
+        this.exposureBreaches++
+        this.d.log(`EXPOSURE $${usd.toFixed(2)} > $${this.cfg.maxExposureUsd} for > ${this.cfg.maxExposureMs / 1000} s — cancelling quotes until hedged`)
+        this.cancelAllQuotes('exposure over cap')
+      }
+    } else {
+      this.exposureOverSince = null
+      if (this.exposureBlocked && usd < this.cfg.minHedgeUsd) {
+        this.exposureBlocked = false
+        this.d.log('exposure back under control — quoting resumes')
+      }
+    }
+  }
+
+  private async feeGuard(t: number): Promise<void> {
+    const ex = this.d.ex!
+    this.lastFeeGuard = t
+    const bad: string[] = []
+    for (const s of FEE_GUARD_SYMBOLS) {
+      const f = await ex.tradeFee(s)
+      if (f.takerBps > 0 || f.makerBps > 0) bad.push(`${s} maker ${f.makerBps} / taker ${f.takerBps} bps`)
+    }
+    this.d.event({ type: 'feeGuard', ok: bad.length === 0, bad })
+    if (bad.length) {
+      this.feeRegimeChanged = true
+      this.cancelAllQuotes('fee regime changed')
+      this.requestStop(`fee regime changed: ${bad.join('; ')}`)
+    } else this.d.log('fee guard: route fees still 0')
+  }
+
+  private async pollMyTrades(): Promise<void> {
+    const ex = this.d.ex!
+    for (const sym of [...this.pairs.map((p) => p.symbol), this.hedge.symbol]) {
+      const from = (this.lastFillT.get(sym) ?? this.startedAt) + this.serverOffsetMs - 60_000
+      const ts: MyTrade[] = await ex.myTrades(sym, from)
+      for (const tr of ts) {
+        this.onOwnFill({ symbol: sym, orderId: tr.orderId, side: tr.isBuyer ? 'BUY' : 'SELL', price: tr.price, qty: tr.qty, fee: tr.commission, feeCurrency: tr.commissionAsset, isMaker: tr.isMaker, time: tr.time, source: 'rest' })
+      }
+    }
+  }
+
+  private async reconcile(): Promise<void> {
+    const ex = this.d.ex!
+    for (const p of this.pairs) {
+      const listed = await ex.openOrders(p.symbol)
+      const ids = new Set(listed.map((o) => o.clientOrderId))
+      for (const o of listed) {
+        if (!o.clientOrderId?.startsWith('probe')) continue
+        const known = this.quotes.get(o.clientOrderId)
+        if (known && known.state !== 'closed') continue
+        this.d.log(`cancelling stray probe order ${o.clientOrderId} on ${p.symbol}`)
+        await ex.cancel(p.symbol, o.clientOrderId).catch((e: unknown) => this.d.log(`stray cancel failed: ${String(e)}`))
+      }
+      for (const q of this.quotes.values()) if (q.symbol === p.symbol && q.state === 'open' && !ids.has(q.clientOrderId)) this.closeQuote(q, 'exchange')
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    await this.flush()
+    this.cancelAllQuotes('shutdown')
+    await this.flush()
+    const ex = this.d.ex
+    if (!ex) return
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      let remaining = 0
+      for (const p of this.pairs) {
+        try {
+          for (const o of (await ex.openOrders(p.symbol)).filter((x) => x.clientOrderId?.startsWith('probe'))) await ex.cancel(p.symbol, o.clientOrderId).catch(() => {})
+          remaining += (await ex.openOrders(p.symbol)).filter((x) => x.clientOrderId?.startsWith('probe')).length
+        } catch (err) {
+          remaining++
+          this.d.log(`cleanup ${p.symbol} failed: ${String(err)}`)
+        }
+      }
+      if (remaining === 0) {
+        this.d.log('cleanup: no probe quotes remain open')
+        break
+      }
+      if (attempt === 3) this.d.log('!!! CLEANUP INCOMPLETE — check open orders on MEXC manually')
+    }
+    // Final flatten: pick up late fills, then hedge whatever exposure remains (≥ min notional).
+    await this.pollMyTrades().catch((e: unknown) => this.d.log(`final myTrades failed: ${String(e)}`))
+    for (let i = 0; i < 3 && this.hedgeInFlight(); i++) {
+      await new Promise((r) => setTimeout(r, 1_500))
+      await this.pollMyTrades().catch(() => {})
+      await this.confirmHedges(this.d.now() + this.cfg.hedgeConfirmTimeoutMs).catch(() => {})
+    }
+    this.maybeHedge()
+    await this.flush()
+    await new Promise((r) => setTimeout(r, 1_500))
+    await this.pollMyTrades().catch(() => {})
+    const midPx = this.hedgeMid() ?? 0
+    this.d.log(`final exposure ${this.exposureXrp.toFixed(4)} XRP (≈ $${(Math.abs(this.exposureXrp) * midPx).toFixed(2)}; below $${this.cfg.minHedgeUsd} cannot be hedged)`)
+  }
+
+  async flush(): Promise<void> {
+    while (this.pending.size) await Promise.allSettled([...this.pending])
+  }
+
+  /* ---------- quotes ---------- */
+
+  private track(p: Promise<unknown>): void {
+    const q = p.catch((err: unknown) => this.d.log(`order call failed: ${String(err)}`)).finally(() => this.pending.delete(q))
+    this.pending.add(q)
+  }
+
+  private liveQuotes(): Quote[] {
+    return [...this.quotes.values()].filter((q) => q.state === 'open' || q.state === 'placing')
+  }
+
+  private cancelAllQuotes(reason: string): void {
+    for (const q of this.liveQuotes()) this.cancelQuote(q, reason)
+  }
+
+  private cancelQuotesOf(symbol: string, reason: string): void {
+    for (const q of this.liveQuotes()) if (q.symbol === symbol) this.cancelQuote(q, reason)
+  }
+
+  private cancelQuote(q: Quote, reason: string): void {
+    if (q.state === 'cancelling' || q.state === 'closed') return
+    if (q.state === 'placing') {
+      q.cancelReason = reason
+      return
+    }
+    q.state = 'cancelling'
+    q.cancelReason = reason
+    q.cancelRequestedAt = this.d.now()
+    this.cancelReasons.set(reason, (this.cancelReasons.get(reason) ?? 0) + 1)
+    if (!this.d.ex) {
+      this.closeQuote(q, reason)
+      return
+    }
+    const ex = this.d.ex
+    this.track(
+      ex
+        .cancel(q.symbol, q.clientOrderId)
+        .catch((err: unknown) => this.d.log(`cancel ${q.clientOrderId} (${reason}) failed (may be filled): ${String(err)}`))
+        .finally(() => {
+          this.cancelLatencies.push(this.d.now() - q.cancelRequestedAt!)
+          this.closeQuote(q, reason)
+        }),
+    )
+  }
+
+  private closeQuote(q: Quote, reason: string): void {
+    if (q.state === 'closed') return
+    q.state = 'closed'
+    q.closedAt = this.d.now()
+    this.markBalancesDirty()
+    this.d.event({ type: 'closed', clientOrderId: q.clientOrderId, symbol: q.symbol, side: q.side, reason, at: q.closedAt })
+  }
+
+  private async placeWanted(t: number): Promise<void> {
+    for (const p of this.pairs) {
+      if (!this.fresh([p.symbol, p.baseLeg, p.quoteLeg, this.hedge.symbol], t)) continue
+      const fair = this.currentFair(p)
+      const thin = this.tops.get(p.symbol)?.top
+      if (fair === null || !thin) continue
+      const qUsd = this.quoteUsd(p)
+      const tick = 10 ** -p.priceDecimals
+      for (const side of ['BUY', 'SELL'] as const) {
+        const key = `${p.symbol}|${side}`
+        if (this.liveQuotes().some((q) => q.symbol === p.symbol && q.side === side)) continue
+        if (t - (this.lastPlace.get(key) ?? Number.NEGATIVE_INFINITY) < this.cfg.placeThrottleMs || t < (this.backoffUntil.get(key) ?? 0)) continue
+        const price =
+          side === 'BUY'
+            ? floorTo(Math.min(fair * (1 - this.cfg.marginBps / 1e4), thin.ask - tick), p.priceDecimals)
+            : ceilTo(Math.max(fair * (1 + this.cfg.marginBps / 1e4), thin.bid + tick), p.priceDecimals)
+        const qty = floorTo(this.cfg.orderUsd / qUsd / price, p.qtyDecimals)
+        if (qty <= 0 || price * qty < p.minNotional || edgeBps(side, price, fair) < this.cfg.cancelEdgeBps) continue
+        if (this.d.ex) {
+          // BUY needs quote currency, SELL needs XRP — minus what quotes in flight may already have taken.
+          const asset = side === 'BUY' ? p.quote : p.base
+          const need = side === 'BUY' ? price * qty : qty
+          const free = (await this.freeBalance(asset, t)) - this.reserved(asset)
+          if (free < need * 1.001) {
+            this.logSkip(key, t, `skip ${side} ${p.symbol}: free ${asset} ${free.toFixed(4)} < ${need.toFixed(4)}`)
+            continue
+          }
+        }
+        this.placeQuote(p, side, price, qty, fair, t)
+      }
+    }
+  }
+
+  private placeQuote(p: V2Pair, side: Side, price: number, qty: number, fair: number, t: number): void {
+    const q: Quote = { clientOrderId: `probe3q${Date.now().toString(36)}${(this.seq++).toString(36)}`, symbol: p.symbol, side, price, qty, placedAt: t, state: 'placing' }
+    this.quotes.set(q.clientOrderId, q)
+    this.lastPlace.set(`${p.symbol}|${side}`, t)
+    const req = { symbol: p.symbol, side, price: price.toFixed(p.priceDecimals), quantity: qty.toFixed(p.qtyDecimals), clientOrderId: q.clientOrderId }
+    const edge = edgeBps(side, price, fair)
+    if (!this.d.ex) {
+      q.state = 'open'
+      q.openAt = t
+      q.orderId = q.clientOrderId
+      this.d.event({ type: 'paperPlace', ...req, fair, edgeBps: edge })
+      return
+    }
+    this.track(
+      this.d.ex.placeLimitMaker(req).then(
+        ({ orderId }) => {
+          q.orderId = orderId
+          q.state = 'open'
+          q.openAt = this.d.now()
+          this.markBalancesDirty()
+          this.d.event({ type: 'place', ...req, orderId, fair, edgeBps: edge, at: q.openAt })
+          if (q.cancelReason) this.cancelQuote(q, q.cancelReason)
+          else {
+            const f = this.currentFair(p)
+            if (f !== null) this.react(p, f)
+          }
+        },
+        (err: unknown) => {
+          q.state = 'closed'
+          q.closedAt = this.d.now()
+          const insufficient = /insufficient/i.test(String(err))
+          this.backoffUntil.set(`${p.symbol}|${side}`, this.d.now() + (insufficient ? 60_000 : 10_000))
+          this.markBalancesDirty()
+          this.d.event({ type: 'placeRejected', ...req, error: String(err) })
+          this.d.log(`place rejected ${side} ${p.symbol} @ ${req.price} (backing off ${insufficient ? 60 : 10} s): ${String(err)}`)
+        },
+      ),
+    )
+  }
+
+  /** Funds committed to quotes the balance snapshot may not reflect yet (see v2 for the reasoning). */
+  private reserved(asset: string): number {
+    if (!this.balances) return 0
+    const since = this.balances.t - 2_000
+    let sum = 0
+    for (const q of this.quotes.values()) {
+      if (q.state === 'closed' || q.placedAt < since) continue
+      const p = this.pairs.find((x) => x.symbol === q.symbol)
+      if (!p) continue
+      if (q.side === 'BUY' && p.quote === asset) sum += q.price * q.qty
+      if (q.side === 'SELL' && p.base === asset) sum += q.qty
+    }
+    return sum
+  }
+
+  private async freeBalance(asset: string, t: number): Promise<number> {
+    const b = this.balances
+    if (!b || t - b.t >= 10_000 || (b.dirty && t - b.t >= 1_000)) {
+      const ex = this.d.ex!
+      this.balances = { t, free: ex.freeBalances ? await ex.freeBalances() : { [asset]: await ex.freeBalance(asset) }, dirty: false }
+    }
+    return this.balances!.free[asset] ?? 0
+  }
+
+  private markBalancesDirty(): void {
+    if (this.balances) this.balances.dirty = true
+  }
+
+  private logSkip(key: string, t: number, msg: string): void {
+    if (t - (this.lastSkipLog.get(key) ?? Number.NEGATIVE_INFINITY) < 60_000) return
+    this.lastSkipLog.set(key, t)
+    this.d.log(msg)
+  }
+
+  /* ---------- reporting ---------- */
+
+  summary() {
+    const now = this.d.now()
+    const hours = (now - this.startedAt) / 3_600_000
+    const rts = this.roundTrips
+    const mean = (xs: (number | null)[]) => {
+      const v = xs.filter((x): x is number => x !== null && Number.isFinite(x))
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
+    }
+    const pct = (xs: number[], f: number) => {
+      if (!xs.length) return null
+      const s = [...xs].sort((a, b) => a - b)
+      return s[Math.min(s.length - 1, Math.floor(f * (s.length - 1)))]!
+    }
+    const delays = rts.map((r) => r.hedgeDelayMs)
+    const lat = [...this.cancelLatencies].sort((a, b) => a - b)
+    const meanPnlBps = mean(rts.map((r) => r.pnlBps))
+    const totalRtPnl = rts.reduce((s, r) => s + r.pnlUsd, 0)
+    const complete = this.stopReason === 'duration elapsed' || this.stopReason.startsWith('cumulative filled')
+    const kill: string[] = []
+    if (rts.length < this.cfg.minRoundTrips) kill.push(`round trips ${rts.length} < ${this.cfg.minRoundTrips}`)
+    if (meanPnlBps === null || meanPnlBps <= 0) kill.push(`mean P&L ${meanPnlBps === null ? 'n/a' : meanPnlBps.toFixed(2)} bps ≤ 0`)
+    if (totalRtPnl <= 0) kill.push(`total round-trip P&L $${totalRtPnl.toFixed(4)} ≤ 0`)
+    if (this.exposureBreaches > 0) kill.push(`exposure breaches ${this.exposureBreaches}`)
+    const perPair = this.pairs.map((p) => {
+      const r = rts.filter((x) => x.symbol === p.symbol)
+      return {
+        symbol: p.symbol,
+        quoteFills: this.quoteFills.filter((f) => f.symbol === p.symbol).length,
+        roundTrips: r.length,
+        pnlUsd: r.reduce((s, x) => s + x.pnlUsd, 0),
+        meanPnlBps: mean(r.map((x) => x.pnlBps)),
+        meanEdgeAtFillBps: mean(r.map((x) => x.edgeAtFillBps)),
+      }
+    })
+    return {
+      live: this.cfg.live,
+      startedAt: new Date(this.startedAt).toISOString(),
+      hours,
+      stopReason: this.stopReason,
+      complete,
+      feeRegimeChanged: this.feeRegimeChanged,
+      config: { ...this.cfg, pairs: this.pairs.map((p) => p.symbol), hedge: this.hedge.symbol },
+      totals: {
+        quoteFills: this.quoteFills.length,
+        roundTrips: rts.length,
+        realizedUsd: this.realizedUsd,
+        roundTripPnlUsd: totalRtPnl,
+        meanPnlBps,
+        meanEdgeAtFillBps: mean(rts.map((r) => r.edgeAtFillBps)),
+        meanHedgeSlippageBps: mean(rts.map((r) => r.hedgeSlippageBps)),
+        hedgeDelayMs: { p50: pct(delays, 0.5), p90: pct(delays, 0.9), max: delays.length ? Math.max(...delays) : null },
+        fillsAfterJump: rts.filter((r) => r.jump).length,
+        fillsRaceLost: rts.filter((r) => r.raceLost).length,
+        feesUsd: this.feesUsd,
+        filledUsd: this.filledUsd,
+        exposureXrp: this.exposureXrp,
+        maxExposureUsd: this.maxExposureUsdSeen,
+        avgExposureUsd: hours > 0 ? this.exposureUsdMs / (now - this.startedAt) : 0,
+        exposureBreaches: this.exposureBreaches,
+        hedgesSent: this.hedges.size,
+        hedgeFailures: this.hedgeFailures,
+        fillsMissedByStream: this.missedByStream,
+        duplicateFillsIgnored: this.duplicatesIgnored,
+        placements: this.quotes.size,
+        cancels: Object.fromEntries(this.cancelReasons),
+        cancelLatencyMs: lat.length ? { p50: lat[lat.length >> 1]!, p90: lat[Math.floor(0.9 * (lat.length - 1))]!, max: lat.at(-1)! } : null,
+      },
+      perPair,
+      verdict: !this.cfg.live
+        ? 'paper run (no verdict)'
+        : this.feeRegimeChanged
+          ? `FEE REGIME CHANGED (stopped: ${this.stopReason}) — not a strategy verdict`
+          : `${complete ? '' : `INCOMPLETE (stopped: ${this.stopReason || 'still running'}) — not a valid verdict; `}${kill.length ? `KILL: ${kill.join('; ')}` : 'CONTINUE: all pre-registered thresholds met'}`,
+    }
+  }
+
+  statusLine(): string {
+    const s = this.summary()
+    const secs = Math.floor(s.hours * 3600)
+    const hms = [Math.floor(secs / 3600), Math.floor((secs % 3600) / 60), secs % 60].map((v) => String(v).padStart(2, '0')).join(':')
+    const t = s.totals
+    return (
+      `STATUS ${hms} | fills ${t.quoteFills} round trips ${t.roundTrips} | P&L $${t.realizedUsd.toFixed(4)} (mean ${fmtS(t.meanPnlBps)} bps/rt) | ` +
+      `edge@fill ${fmtS(t.meanEdgeAtFillBps)} | hedge p50 ${t.hedgeDelayMs.p50 ?? 'n/a'} ms slip ${fmtS(t.meanHedgeSlippageBps)} | ` +
+      `exposure ${t.exposureXrp.toFixed(3)} XRP (max $${t.maxExposureUsd.toFixed(2)}) | jump ${t.fillsAfterJump} race ${t.fillsRaceLost} | ` +
+      `placements ${t.placements} | open ${this.liveQuotes().length}`
+    )
+  }
+}
+
+const mid = (x: BookTop) => (x.bid + x.ask) / 2
+const fmtS = (x: number | null) => (x === null || !Number.isFinite(x) ? 'n/a' : `${x >= 0 ? '+' : ''}${x.toFixed(2)}`)
+
+/* ================= CLI ================= */
+
+const BOT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const CLOCK_RESYNC_MS = 5 * 60_000
+const LISTEN_KEY_KEEPALIVE_MS = 30 * 60_000
+
+async function loadHedgeSpec(fetchFn: typeof fetch): Promise<HedgeSpec> {
+  const ex = await publicGet<{ symbols: Record<string, unknown>[] }>(fetchFn, `/api/v3/exchangeInfo?symbol=${HEDGE_SYMBOL}`)
+  const s = ex.symbols[0]
+  if (!s || s.status !== '1' || !((s.orderTypes as string[]) ?? []).includes('MARKET')) throw new Error(`${HEDGE_SYMBOL} not tradable with MARKET orders`)
+  return { symbol: HEDGE_SYMBOL, qtyDecimals: Number(s.baseAssetPrecision), minNotional: Number(s.quoteAmountPrecision) }
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: { live: { type: 'boolean' }, hours: { type: 'string' }, 'order-usd': { type: 'string' }, 'margin-bps': { type: 'string' }, 'cancel-edge-bps': { type: 'string' } },
+  })
+  const cfg: V3Config = {
+    ...DEFAULT_V3,
+    live: values.live === true,
+    durationMs: (values.hours ? Number(values.hours) : 4) * 3_600_000,
+    orderUsd: values['order-usd'] ? Math.min(Number(values['order-usd']), 3) : DEFAULT_V3.orderUsd,
+    marginBps: values['margin-bps'] ? Number(values['margin-bps']) : DEFAULT_V3.marginBps,
+    cancelEdgeBps: values['cancel-edge-bps'] ? Number(values['cancel-edge-bps']) : DEFAULT_V3.cancelEdgeBps,
+  }
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
+  const dir = path.join(BOT_ROOT, 'data', 'probes-v3', `${stamp}${cfg.live ? '' : '-paper'}`)
+  mkdirSync(dir, { recursive: true })
+  const log = (m: string) => {
+    const line = `${new Date().toISOString()} ${m}\n`
+    process.stderr.write(line)
+    appendFileSync(path.join(dir, 'session.log'), line)
+  }
+  const event = (e: Record<string, unknown>) => appendFileSync(path.join(dir, 'events.ndjson'), `${JSON.stringify({ t: Date.now(), ...e })}\n`)
+
+  const pairs = await loadPairs(fetch, V3_PAIRS)
+  const hedge = await loadHedgeSpec(fetch)
+  const { offsetMs: serverOffsetMs, rttMs } = await measureServerOffset(fetch)
+  let signed: SignedClient | null = null
+  let ex: V3Exchange | null = null
+  if (cfg.live) {
+    const envFile = path.join(BOT_ROOT, '.env')
+    if (existsSync(envFile)) process.loadEnvFile(envFile)
+    const apiKey = process.env.MEXC_API_KEY
+    const apiSecret = process.env.MEXC_API_SECRET
+    if (!apiKey || !apiSecret) throw new Error('--live requires MEXC_API_KEY and MEXC_API_SECRET in bot/.env')
+    signed = new SignedClient({ apiKey, apiSecret, timeOffsetMs: serverOffsetMs })
+    ex = mexcV3Exchange(fetch, signed)
+  }
+  const engine = new MakerProbeV3(cfg, pairs, hedge, { ex, marketPublic: mexcExchange(fetch, null), now: Date.now, log, event, serverOffsetMs })
+
+  const wsLog = (tag: string) => ({ debug() {}, info() {}, warn: (o: object, m?: string) => log(`WARN ${tag} ${m ?? ''} ${JSON.stringify(o)}`), error: (o: object, m?: string) => log(`ERROR ${tag} ${m ?? ''} ${JSON.stringify(o)}`) })
+  const common = { pingIntervalMs: 20_000, pongTimeoutMs: 10_000, rotateAfterMs: (23 * 60 + 50) * 60_000, backoffBaseMs: 1_000, backoffMaxMs: 30_000 }
+  const market = new MexcWsClient({ url: 'wss://wbs-api.mexc.com/ws', channels: engine.channels(), ...common, log: wsLog('market') })
+  market.onPush((push) => {
+    const sym = push.symbol ?? push.channel.split('@').at(-1) ?? ''
+    if (push.body.kind === 'aggreBookTicker') engine.onTop(sym, { bid: push.body.bidPrice.toNumber(), ask: push.body.askPrice.toNumber() })
+    else if (push.body.kind === 'aggreDeals') for (const dl of push.body.deals) engine.onDeal(sym, { time: dl.time, price: dl.price.toNumber(), qty: dl.qty.toNumber(), side: dl.side })
+  })
+  market.onConnState((s, reason) => {
+    log(`market ws ${s}${reason ? ` (${reason})` : ''}`)
+    engine.setMarketDown(s !== 'live' && s !== 'rotating', `market ws ${s}`)
+  })
+
+  let listenKey: string | null = null
+  let priv: MexcWsClient | null = null
+  const startPrivate = async () => {
+    if (!ex) return
+    listenKey = await ex.createListenKey()
+    priv = new MexcWsClient({ url: `wss://wbs-api.mexc.com/ws?listenKey=${listenKey}`, channels: [PRIVATE_DEALS_CHANNEL], ...common, log: wsLog('private') })
+    priv.onPush((push) => {
+      if (push.body.kind !== 'privateDeal') return
+      const b = push.body
+      engine.onOwnFill({
+        symbol: push.symbol ?? '',
+        orderId: b.orderId,
+        clientOrderId: b.clientOrderId,
+        side: b.side === 'buy' ? 'BUY' : 'SELL',
+        price: b.price.toNumber(),
+        qty: b.qty.toNumber(),
+        fee: b.fee.toNumber(),
+        feeCurrency: b.feeCurrency,
+        isMaker: b.isMaker,
+        time: b.time,
+        source: 'stream',
+      })
+    })
+    priv.onConnState((s, reason) => {
+      log(`private ws ${s}${reason ? ` (${reason})` : ''}`)
+      engine.setPrivateUp(s === 'live' || s === 'rotating', `private ws ${s}`)
+    })
+    priv.start()
+  }
+
+  let interrupts = 0
+  const onSignal = (sig: string) => {
+    interrupts++
+    if (interrupts > 1) {
+      log('second interrupt: exiting immediately — CHECK OPEN ORDERS AND XRP EXPOSURE ON MEXC')
+      process.exit(130)
+    }
+    engine.requestStop(sig)
+  }
+  process.on('SIGINT', () => onSignal('SIGINT'))
+  process.on('SIGTERM', () => onSignal('SIGTERM'))
+
+  const writeSummary = () => writeFileSync(path.join(dir, 'summary.json'), `${JSON.stringify(engine.summary(), null, 2)}\n`)
+  log(
+    `maker probe v3 ${cfg.live ? 'LIVE' : 'PAPER'}: quotes ${pairs.map((p) => p.symbol).join(', ')}, hedge ${hedge.symbol} (MARKET); ` +
+      `$${cfg.orderUsd}/quote, margin ${cfg.marginBps} bps, cancel below ${cfg.cancelEdgeBps} bps; ${cfg.durationMs / 3_600_000} h → ${dir}`,
+  )
+  log(`clock offset vs MEXC ${serverOffsetMs.toFixed(0)} ms (rtt ${rttMs.toFixed(0)} ms)`)
+  try {
+    await engine.start()
+    if (engine.stopping) throw new Error(engine.stopReason)
+    await startPrivate()
+    market.start()
+    let lastSummary = Date.now()
+    let lastClockSync = Date.now()
+    let lastKeepAlive = Date.now()
+    while (!engine.stopping) {
+      await new Promise((r) => setTimeout(r, 1_000))
+      await engine.tick()
+      if (Date.now() - lastSummary >= cfg.statusEveryMs) {
+        lastSummary = Date.now()
+        writeSummary()
+      }
+      if (ex && listenKey && Date.now() - lastKeepAlive >= LISTEN_KEY_KEEPALIVE_MS) {
+        lastKeepAlive = Date.now()
+        await ex.keepAliveListenKey(listenKey).catch(async (err: unknown) => {
+          log(`listenKey keepalive failed (${String(err)}); recreating the private stream`)
+          ;(priv as MexcWsClient | null)?.stop()
+          await startPrivate().catch((e: unknown) => log(`private stream restart failed: ${String(e)}`))
+        })
+      }
+      if (engine.consumeResyncRequest() || Date.now() - lastClockSync >= CLOCK_RESYNC_MS) {
+        lastClockSync = Date.now()
+        try {
+          const m = await measureServerOffset(fetch)
+          const prev = signed?.timeOffsetMs ?? serverOffsetMs
+          signed?.setTimeOffset(m.offsetMs)
+          engine.setServerOffset(m.offsetMs)
+          if (Math.abs(m.offsetMs - prev) >= 50) log(`clock re-sync: offset ${prev.toFixed(0)} → ${m.offsetMs.toFixed(0)} ms (rtt ${m.rttMs.toFixed(0)} ms)`)
+        } catch (err) {
+          log(`clock re-sync failed (will retry): ${String(err)}`)
+        }
+      }
+    }
+  } catch (err) {
+    engine.requestStop(`error: ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    await engine.shutdown()
+    market.stop()
+    ;(priv as MexcWsClient | null)?.stop()
+    if (ex && listenKey) await ex.closeListenKey(listenKey).catch(() => {})
+    writeSummary()
+    log(engine.statusLine())
+    log(`VERDICT: ${engine.summary().verdict}`)
+    process.stdout.write(`[maker-probe-v3] ${JSON.stringify(engine.summary())}\n`)
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((err: unknown) => {
+    process.stderr.write(`maker-probe-v3 failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`)
+    process.exit(1)
+  })
+}

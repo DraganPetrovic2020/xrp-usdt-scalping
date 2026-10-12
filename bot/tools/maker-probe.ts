@@ -86,7 +86,7 @@ export class SignedClient {
     return `${total}&signature=${sign(total, this.o.apiSecret)}`
   }
 
-  async request<T>(method: 'GET' | 'POST' | 'DELETE', p: string, params: Params = {}): Promise<T> {
+  async request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', p: string, params: Params = {}): Promise<T> {
     const url = `${this.baseUrl}${p}?${this.buildQuery(params)}`
     const res = await this.fetchFn(url, {
       method,

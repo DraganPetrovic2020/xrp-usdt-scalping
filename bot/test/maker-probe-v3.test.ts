@@ -1,0 +1,277 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import type { AccountFee } from '../tools/fee-check.js'
+import type { BookTop, MyTrade, OpenOrder, PlaceReq } from '../tools/maker-probe.js'
+import type { V2Pair } from '../tools/maker-probe-v2.js'
+import { DEFAULT_V3, MakerProbeV3, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
+
+const XRPUSD1: V2Pair = { symbol: 'XRPUSD1', base: 'XRP', quote: 'USD1', baseLeg: 'XRPUSDT', quoteLeg: 'USD1USDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
+const XRPUSDC: V2Pair = { symbol: 'XRPUSDC', base: 'XRP', quote: 'USDC', baseLeg: 'XRPUSDT', quoteLeg: 'USDCUSDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
+const HEDGE: HedgeSpec = { symbol: 'XRPUSDT', qtyDecimals: 2, minNotional: 1 }
+
+class FakeV3 implements V3Exchange {
+  placed: PlaceReq[] = []
+  hedgesSent: { side: string; quantity: string; clientOrderId: string }[] = []
+  cancelled: string[] = []
+  open = new Map<string, OpenOrder & { symbol: string }>()
+  trades: (MyTrade & { symbol: string })[] = []
+  balances: Record<string, number> = { USD1: 10, USDC: 10, XRP: 10, USDT: 10 }
+  fees: Record<string, number> = {} // taker bps overrides
+  hedgeMode: 'ok' | 'timeout' = 'ok'
+  status: { status: string; executedQty: number; orderId: string } | null = null
+  signed = 0
+  private oid = 1
+  async bookTop(): Promise<BookTop> {
+    return { bid: 1.3713, ask: 1.3715 }
+  }
+  async publicTrades() {
+    return []
+  }
+  async placeLimitMaker(r: PlaceReq) {
+    this.signed++
+    this.placed.push(r)
+    const orderId = `q${this.oid++}`
+    this.open.set(r.clientOrderId, { orderId, clientOrderId: r.clientOrderId, side: r.side, price: Number(r.price), origQty: Number(r.quantity), symbol: r.symbol })
+    return { orderId }
+  }
+  async placeHedgeMarket(r: { side: 'BUY' | 'SELL'; quantity: string; clientOrderId: string }) {
+    this.signed++
+    this.hedgesSent.push(r)
+    if (this.hedgeMode === 'timeout') throw new Error('The operation was aborted due to timeout')
+    return { orderId: `h${this.oid++}` }
+  }
+  async orderStatus() {
+    this.signed++
+    return this.status
+  }
+  async tradeFee(symbol: string): Promise<AccountFee> {
+    this.signed++
+    return { symbol, makerBps: 0, takerBps: this.fees[symbol] ?? 0, rpiTakerBps: null }
+  }
+  async createListenKey() {
+    return 'lk'
+  }
+  async keepAliveListenKey() {}
+  async closeListenKey() {}
+  async cancel(_s: string, id: string) {
+    this.signed++
+    this.cancelled.push(id)
+    this.open.delete(id)
+  }
+  async openOrders(s: string) {
+    this.signed++
+    return [...this.open.values()].filter((o) => o.symbol === s)
+  }
+  async myTrades(s: string) {
+    this.signed++
+    return this.trades.filter((t) => t.symbol === s)
+  }
+  async freeBalance(a: string) {
+    this.signed++
+    return this.balances[a] ?? 0
+  }
+  async freeBalances() {
+    this.signed++
+    return { ...this.balances }
+  }
+}
+
+function setup(over: Partial<V3Config> = {}, live = true) {
+  const clock = { t: 1_760_000_000_000 }
+  const ex = new FakeV3()
+  const logs: string[] = []
+  const engine = new MakerProbeV3({ ...DEFAULT_V3, live, ...over }, [XRPUSD1, XRPUSDC], HEDGE, {
+    ex: live ? ex : null,
+    marketPublic: ex,
+    now: () => clock.t,
+    log: (m) => logs.push(m),
+    event: () => {},
+    serverOffsetMs: 0,
+  })
+  const feed = (xrpBid = 1.3713, xrpAsk = 1.3715) => {
+    engine.onTop('XRPUSDT', { bid: xrpBid, ask: xrpAsk })
+    engine.onTop('USD1USDT', { bid: 1.0002, ask: 1.00021 })
+    engine.onTop('USDCUSDT', { bid: 1.00108, ask: 1.00109 })
+    engine.onTop('XRPUSD1', { bid: 1.3689, ask: 1.3731 })
+    engine.onTop('XRPUSDC', { bid: 1.3698, ask: 1.3704 })
+  }
+  /** Advance time with fresh data, ticking once per second. */
+  const run = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      feed()
+      await engine.tick()
+      await engine.flush()
+      clock.t += 1_000
+    }
+  }
+  const fill = (over: Partial<OwnFill> & Pick<OwnFill, 'symbol' | 'orderId' | 'side' | 'price' | 'qty'>): OwnFill => ({
+    fee: 0,
+    feeCurrency: '',
+    isMaker: true,
+    time: clock.t,
+    source: 'stream',
+    ...over,
+  })
+  engine.setPrivateUp(true, 'test')
+  return { clock, ex, engine, logs, feed, run, fill }
+}
+
+describe('maker probe v3 — quoting', () => {
+  it('quotes both sides on both pairs at fair ± 5 bps, rounded to the tick', async () => {
+    const { ex, run } = setup()
+    await run(1)
+    const by = (s: string, side: string) => ex.placed.find((p) => p.symbol === s && p.side === side)
+    // fair XRPUSD1 = 1.3714 / 1.000205 = 1.371119 → bid floor(1.370433) = 1.3704, ask ceil(1.371805) = 1.3719
+    expect(by('XRPUSD1', 'BUY')).toMatchObject({ price: '1.3704', quantity: '1.45' })
+    expect(by('XRPUSD1', 'SELL')).toMatchObject({ price: '1.3719' })
+    expect(ex.placed).toHaveLength(4)
+  })
+
+  it('does not quote while the private stream is down', async () => {
+    const { ex, engine, run } = setup()
+    engine.setPrivateUp(false, 'test')
+    await run(3)
+    expect(ex.placed).toEqual([])
+  })
+})
+
+describe('maker probe v3 — hedging', () => {
+  it('hedges a buy fill with a MARKET sell of the same quantity on XRPUSDT and realises the round trip', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    const buy = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: ex.open.get(buy.clientOrderId)!.orderId, side: 'BUY', price: 1.3704, qty: 1.45 }))
+    await engine.flush()
+    expect(ex.hedgesSent).toEqual([expect.objectContaining({ side: 'SELL', quantity: '1.45' })])
+    expect(engine.exposureXrp).toBeCloseTo(1.45, 9)
+    // The exchange reports the hedge execution (private stream).
+    engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: 'h5', clientOrderId: ex.hedgesSent[0]!.clientOrderId, side: 'SELL', price: 1.3713, qty: 1.45, isMaker: false }))
+    expect(engine.exposureXrp).toBeCloseTo(0, 9)
+    const rt = engine.roundTrips[0]!
+    const thinUsd = 1.3704 * ((1.0002 + 1.00021) / 2)
+    expect(rt.pnlUsd).toBeCloseTo(1.45 * (1.3713 - thinUsd), 9)
+    expect(rt.pnlBps).toBeCloseTo(((1.3713 - thinUsd) / thinUsd) * 1e4, 6)
+  })
+
+  it('waits until exposure reaches the hedge minimum, then hedges the combined amount', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    const sell = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'SELL')!
+    const oid = ex.open.get(sell.clientOrderId)!.orderId
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: oid, side: 'SELL', price: 1.3719, qty: 0.5 })) // ≈ $0.69 < $1.05
+    await engine.flush()
+    expect(ex.hedgesSent).toEqual([])
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: oid, side: 'SELL', price: 1.3719, qty: 0.5, time: 1_760_000_000_500 })) // 1.0 XRP ≈ $1.37
+    await engine.flush()
+    expect(ex.hedgesSent).toEqual([expect.objectContaining({ side: 'BUY', quantity: '1.00' })])
+  })
+
+  it('never hedges more than the exposure, nor more than $5 at once', async () => {
+    const { ex, engine, feed } = setup()
+    feed()
+    engine.exposureXrp = 10 // e.g. inherited exposure: $13.7
+    engine.maybeHedge()
+    await engine.flush()
+    expect(ex.hedgesSent).toEqual([expect.objectContaining({ side: 'SELL', quantity: '3.64' })]) // floor(5 / 1.3714, 2)
+  })
+
+  it('a timed-out hedge that DID execute is confirmed, not re-sent', async () => {
+    const { ex, engine, run, fill, clock } = setup()
+    await run(1)
+    ex.hedgeMode = 'timeout'
+    const buy = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: ex.open.get(buy.clientOrderId)!.orderId, side: 'BUY', price: 1.3704, qty: 1.45 }))
+    await engine.flush()
+    expect(ex.hedgesSent).toHaveLength(1)
+    // The exchange did fill it; only REST knows (no stream message, order id unknown to us until confirmed).
+    ex.status = { status: 'FILLED', executedQty: 1.45, orderId: 'hX' }
+    ex.trades.push({ id: 'r1', orderId: 'hX', symbol: 'XRPUSDT', time: clock.t + 300, price: 1.3712, qty: 1.45, isBuyer: false, isMaker: false, commission: 0, commissionAsset: 'USDT' })
+    await run(8)
+    expect(ex.hedgesSent).toHaveLength(1) // no double hedge
+    expect(engine.exposureXrp).toBeCloseTo(0, 9)
+    expect(engine.roundTrips).toHaveLength(1)
+  })
+
+  it('a hedge the exchange never received is released and retried', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    ex.hedgeMode = 'timeout'
+    ex.status = null // unknown to the exchange
+    const buy = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: ex.open.get(buy.clientOrderId)!.orderId, side: 'BUY', price: 1.3704, qty: 1.45 }))
+    await engine.flush()
+    ex.hedgeMode = 'ok'
+    await run(7)
+    expect(ex.hedgesSent.length).toBe(2)
+    expect(ex.hedgesSent[1]).toMatchObject({ side: 'SELL', quantity: '1.45' })
+  })
+
+  it('counts a fill reported twice (stream + REST, different formats) only once', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    const buy = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    const oid = ex.open.get(buy.clientOrderId)!.orderId
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: oid, side: 'BUY', price: 1.3704, qty: 1.45 }))
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: oid, side: 'BUY', price: 1.3704, qty: 1.45, time: 1_760_000_000_007, source: 'rest' }))
+    expect(engine.exposureXrp).toBeCloseTo(1.45, 9)
+    expect(engine.summary().totals.duplicateFillsIgnored).toBe(1)
+  })
+})
+
+describe('maker probe v3 — kill switches', () => {
+  it('fee guard: a non-zero taker fee on the route stops the run as FEE REGIME CHANGED', async () => {
+    const { ex, engine } = setup()
+    ex.fees.XRPUSDT = 5
+    await engine.start()
+    expect(engine.stopReason).toMatch(/^fee regime changed: XRPUSDT maker 0 \/ taker 5 bps/)
+    expect(engine.summary().verdict).toMatch(/^FEE REGIME CHANGED/)
+  })
+
+  it('exposure above $3 for more than 10 s cancels quotes and pauses quoting', async () => {
+    const { ex, engine, run } = setup()
+    await run(1)
+    ex.hedgeMode = 'timeout'
+    ex.status = { status: 'NEW', executedQty: 0, orderId: 'h?' } // hedge stuck: exposure cannot come down
+    engine.exposureXrp = 3 // ≈ $4.11
+    await run(13)
+    const s = engine.summary()
+    expect(s.totals.exposureBreaches).toBe(1)
+    expect(s.totals.cancels['exposure over cap']).toBeGreaterThan(0)
+  })
+
+  it('realised loss beyond the limit stops the run', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    const buy = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: ex.open.get(buy.clientOrderId)!.orderId, side: 'BUY', price: 1.3704, qty: 1.45 }))
+    await engine.flush()
+    engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: 'h5', clientOrderId: ex.hedgesSent[0]!.clientOrderId, side: 'SELL', price: 0.6, qty: 1.45 }))
+    await run(1)
+    expect(engine.stopReason).toMatch(/^loss limit/)
+  })
+})
+
+describe('maker probe v3 — paper mode and safety', () => {
+  it('paper: a public print through our bid fills it and a paper hedge completes the round trip, with no signed calls', async () => {
+    const { ex, engine, feed, clock } = setup({}, false)
+    feed()
+    await engine.tick()
+    clock.t += 1_000
+    engine.onDeal('XRPUSD1', { time: clock.t, price: 1.37, qty: 5, side: 'sell' }) // sells through our 1.3704 bid
+    expect(engine.roundTrips).toHaveLength(1)
+    expect(engine.roundTrips[0]!.hedgeDelayMs).toBeGreaterThanOrEqual(0)
+    expect(ex.signed).toBe(0)
+    expect(engine.summary().verdict).toBe('paper run (no verdict)')
+  })
+
+  it('the only MARKET order in the tools is the hedge, hard-coded to XRPUSDT', () => {
+    const dir = new URL('../tools/', import.meta.url)
+    const hits = readdirSync(dir)
+      .filter((f) => f.endsWith('.ts'))
+      .flatMap((f) => (readFileSync(new URL(f, dir), 'utf8').match(/type: 'MARKET'/g) ?? []).map(() => f))
+    expect(hits).toEqual(['maker-probe-v3.ts'])
+    const v3 = readFileSync(new URL('maker-probe-v3.ts', dir), 'utf8')
+    expect(v3).toMatch(/symbol: HEDGE_SYMBOL,\s*side: r\.side,\s*type: 'MARKET'/)
+    expect(v3).toMatch(/export const HEDGE_SYMBOL = 'XRPUSDT'/)
+  })
+})

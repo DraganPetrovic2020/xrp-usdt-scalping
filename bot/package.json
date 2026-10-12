@@ -15,7 +15,8 @@
     "screen-triangles": "tsx tools/screen-triangles.ts",
     "maker-probe": "tsx tools/maker-probe.ts",
     "maker-probe-v2": "tsx tools/maker-probe-v2.ts",
-    "fee-check": "tsx tools/fee-check.ts"
+    "fee-check": "tsx tools/fee-check.ts",
+    "maker-probe-v3": "tsx tools/maker-probe-v3.ts"
   },
   "dependencies": {
     "@xrp/shared": "workspace:*",
