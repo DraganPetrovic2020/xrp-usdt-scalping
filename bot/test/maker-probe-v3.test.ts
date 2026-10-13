@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { AccountFee } from '../tools/fee-check.js'
 import type { BookTop, MyTrade, OpenOrder, PlaceReq } from '../tools/maker-probe.js'
 import type { V2Pair } from '../tools/maker-probe-v2.js'
+import { ServerEventSchema } from '@xrp/shared'
+import { toProbeEvent } from '../tools/dashboard-server.js'
 import { SignedClient } from '../tools/maker-probe.js'
 import { DEFAULT_V3, MakerProbeV3, mexcV3Exchange, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
 
@@ -473,5 +475,24 @@ describe('maker probe v3 - funding check and hedge-failure streak', () => {
     expect(engine.summary().totals.hedgeFailures).toBe(4)
     await failTo('XRPUSDC', 5) // the third in a row stops the run
     expect(engine.stopReason).toMatch(/hedge failed 3 times in a row/)
+  })
+})
+
+describe('maker probe v3 - dashboard state', () => {
+  it('exposes pairs, our quotes with their edge, exposure and totals, and converts to a valid wire snapshot', async () => {
+    const { engine, run } = setup()
+    await run(1)
+    const st = engine.dashboardState()
+    expect(st.live).toBe(true)
+    expect(st.running).toBe(true)
+    expect(st.pairs.map((p) => p.symbol)).toEqual(['XRPUSD1', 'XRPUSDC'])
+    const q = st.pairs[0]!.quotes
+    expect(q.map((x) => x.side).sort()).toEqual(['BUY', 'SELL'])
+    for (const x of q) expect(x.edgeBps!).toBeGreaterThanOrEqual(DEFAULT_V3.cancelEdgeBps)
+    expect(st.balances).toMatchObject({ USDT: 10, XRP: 10, USD1: 10, USDC: 10 })
+    const ev = toProbeEvent(st, 0)
+    expect(ServerEventSchema.parse(ev)).toEqual(ev)
+    engine.requestStop('test')
+    expect(engine.dashboardState()).toMatchObject({ running: false, stopReason: 'test' })
   })
 })

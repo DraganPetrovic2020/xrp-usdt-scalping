@@ -7,6 +7,8 @@
  *   cd bot && node --import tsx tools/maker-probe-v3.ts --live   # LIVE on Windows: no .cmd launcher, so Ctrl+C
  *                                                                # reaches the probe and cleanup runs
  *   Stop cleanly at any time: create the file bot/data/STOP (or press Ctrl+C ONCE in a plain-node run).
+ *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
+ *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
  *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
@@ -44,6 +46,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { MexcWsClient, mexcBookTickerChannel, mexcDealsChannel } from '../src/exchange/mexc-spot/ws-client.js'
+import { DashboardServer, toOwnFillEvent, toRoundTripEvent } from './dashboard-server.js'
 import { parseTradeFee, type AccountFee } from './fee-check.js'
 import { ceilTo, floorTo, measureServerOffset, mexcExchange, publicGet, SignedClient, type BookTop, type MyTrade, type ProbeExchange } from './maker-probe.js'
 import { edgeBps, loadPairs, type V2Pair } from './maker-probe-v2.js'
@@ -307,6 +310,45 @@ export interface Rebalance {
   usd: number
   /** Half-spread paid vs the pair's mid, in USD (fees are 0 on this route). */
   estCostUsd: number
+}
+
+/** Read-only view of the engine for the dashboard (plain numbers; the dashboard server converts them for the wire). */
+export interface DashboardState {
+  ts: number
+  live: boolean
+  running: boolean
+  stopReason: string | null
+  startedAt: number
+  durationMs: number
+  targetRoundTrips: number
+  streams: { market: boolean; private: boolean }
+  hedge: { symbol: string; bid: number | null; ask: number | null }
+  pairs: {
+    symbol: string
+    quoteAsset: string
+    priceDecimals: number
+    qtyDecimals: number
+    fair: number | null
+    bid: number | null
+    ask: number | null
+    quotes: { side: Side; price: number; qty: number; edgeBps: number | null; state: 'placing' | 'open' | 'cancelling' }[]
+  }[]
+  exposure: { xrp: number; usd: number; maxUsd: number; blocked: boolean }
+  balances: Record<string, number>
+  totals: {
+    quoteFills: number
+    roundTrips: number
+    realizedUsd: number
+    meanPnlBps: number | null
+    meanEdgeAtFillBps: number | null
+    meanHedgeSlippageBps: number | null
+    hedgeDelayP50Ms: number | null
+    raceLost: number
+    hedgeFailures: number
+    rebalances: number
+    placements: number
+  }
+  verdict: string
 }
 
 export interface V3Deps {
@@ -1266,6 +1308,56 @@ export class MakerProbeV3 {
     }
   }
 
+  dashboardState(): DashboardState {
+    const s = this.summary()
+    const t = s.totals
+    const hedgeTop = this.tops.get(this.hedge.symbol)?.top
+    const assets = new Set(['USDT', 'XRP', ...this.pairs.map((p) => p.quote)])
+    return {
+      ts: this.d.now(),
+      live: this.cfg.live,
+      running: !this.stopping,
+      stopReason: this.stopReason || null,
+      startedAt: this.startedAt,
+      durationMs: this.cfg.durationMs,
+      targetRoundTrips: this.cfg.targetRoundTrips,
+      streams: { market: !this.marketDown, private: this.privateUp },
+      hedge: { symbol: this.hedge.symbol, bid: hedgeTop?.bid ?? null, ask: hedgeTop?.ask ?? null },
+      pairs: this.pairs.map((p) => {
+        const fair = this.currentFair(p)
+        const top = this.tops.get(p.symbol)?.top
+        return {
+          symbol: p.symbol,
+          quoteAsset: p.quote,
+          priceDecimals: p.priceDecimals,
+          qtyDecimals: p.qtyDecimals,
+          fair,
+          bid: top?.bid ?? null,
+          ask: top?.ask ?? null,
+          quotes: [...this.quotes.values()]
+            .filter((q) => q.symbol === p.symbol && q.state !== 'closed')
+            .map((q) => ({ side: q.side, price: q.price, qty: q.qty, edgeBps: fair === null ? null : edgeBps(q.side, q.price, fair), state: q.state as 'placing' | 'open' | 'cancelling' })),
+        }
+      }),
+      exposure: { xrp: this.exposureXrp, usd: Math.abs(this.exposureXrp) * (this.hedgeMid() ?? 0), maxUsd: this.maxExposureUsdSeen, blocked: this.exposureBlocked },
+      balances: Object.fromEntries(Object.entries(this.balances?.free ?? {}).filter(([a]) => assets.has(a))),
+      totals: {
+        quoteFills: t.quoteFills,
+        roundTrips: t.roundTrips,
+        realizedUsd: t.realizedUsd,
+        meanPnlBps: t.meanPnlBps,
+        meanEdgeAtFillBps: t.meanEdgeAtFillBps,
+        meanHedgeSlippageBps: t.meanHedgeSlippageBps,
+        hedgeDelayP50Ms: t.hedgeDelayMs.p50,
+        raceLost: t.fillsRaceLost,
+        hedgeFailures: t.hedgeFailures,
+        rebalances: t.rebalance.conversions,
+        placements: t.placements,
+      },
+      verdict: s.verdict,
+    }
+  }
+
   statusLine(): string {
     const s = this.summary()
     const secs = Math.floor(s.hours * 3600)
@@ -1331,6 +1423,7 @@ async function main(): Promise<void> {
       'cancel-edge-bps': { type: 'string' },
       'no-rebalance': { type: 'boolean' },
       'round-trips': { type: 'string' },
+      'no-dashboard': { type: 'boolean' },
     },
   })
   const cfg: V3Config = {
@@ -1346,12 +1439,25 @@ async function main(): Promise<void> {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
   const dir = path.join(BOT_ROOT, 'data', 'probes-v3', `${stamp}${cfg.live ? '' : '-paper'}`)
   mkdirSync(dir, { recursive: true })
+  let dash: DashboardServer | null = null
   const log = (m: string) => {
     const line = `${new Date().toISOString()} ${m}\n`
     process.stderr.write(line)
     appendFileSync(path.join(dir, 'session.log'), line)
+    dash?.logLine(/^(!!!|HEDGE FAILED|EXPOSURE|ERROR)/.test(m) ? 'error' : /(WARN|iteration error|failed|skipped|paused)/.test(m) ? 'warn' : 'info', m)
   }
-  const event = (e: Record<string, unknown>) => appendFileSync(path.join(dir, 'events.ndjson'), `${JSON.stringify({ t: Date.now(), ...e })}\n`)
+  const event = (e: Record<string, unknown>) => {
+    appendFileSync(path.join(dir, 'events.ndjson'), `${JSON.stringify({ t: Date.now(), ...e })}\n`)
+    if (!dash) return
+    try {
+      if (e.type === 'quoteFill' || e.type === 'hedgeFill') {
+        const f = e as unknown as OwnFill & { t: number }
+        dash.fill(toOwnFillEvent({ kind: e.type === 'quoteFill' ? 'quote' : 'hedge', symbol: f.symbol, side: f.side, price: f.price, qty: f.qty, ts: f.t }))
+      } else if (e.type === 'roundTrip') dash.roundTrip(toRoundTripEvent(e as unknown as RoundTrip, Date.now()))
+    } catch (err) {
+      process.stderr.write(`dashboard event failed: ${String(err)}\n`)
+    }
+  }
 
   const pairs = await loadPairs(fetch, V3_PAIRS)
   const hedge = await loadHedgeSpec(fetch)
@@ -1369,6 +1475,27 @@ async function main(): Promise<void> {
     ex = mexcV3Exchange(fetch, signed)
   }
   const engine = new MakerProbeV3(cfg, pairs, hedge, { ex, marketPublic: mexcExchange(fetch, null), now: Date.now, log, event, serverOffsetMs })
+
+  if (values['no-dashboard'] !== true) {
+    const envFile = path.join(BOT_ROOT, '.env')
+    if (!cfg.live && existsSync(envFile)) process.loadEnvFile(envFile) // BOT_CONTROL_TOKEN only; paper needs no keys
+    const port = process.env.DASHBOARD_PORT ? Number(process.env.DASHBOARD_PORT) : 8787
+    const server = new DashboardServer({
+      port,
+      token: process.env.BOT_CONTROL_TOKEN || null,
+      botVersion: 'maker-probe-v3',
+      getState: () => engine.dashboardState(),
+      onStop: () => engine.requestStop('dashboard STOP'),
+      log,
+    })
+    try {
+      const bound = await server.start()
+      dash = server
+      log(`dashboard stream on http://127.0.0.1:${bound}/bot/stream${process.env.BOT_CONTROL_TOKEN ? '' : ' (STOP button disabled: no BOT_CONTROL_TOKEN in bot/.env)'}`)
+    } catch (err) {
+      log(`dashboard not started (${String(err)}); the probe runs without it`)
+    }
+  }
 
   const wsLog = (tag: string) => ({ debug() {}, info() {}, warn: (o: object, m?: string) => log(`WARN ${tag} ${m ?? ''} ${JSON.stringify(o)}`), error: (o: object, m?: string) => log(`ERROR ${tag} ${m ?? ''} ${JSON.stringify(o)}`) })
   const common = { pingIntervalMs: 20_000, pongTimeoutMs: 10_000, rotateAfterMs: (23 * 60 + 50) * 60_000, backoffBaseMs: 1_000, backoffMaxMs: 30_000 }
@@ -1501,6 +1628,7 @@ async function main(): Promise<void> {
     log(engine.statusLine())
     log(`VERDICT: ${engine.summary().verdict}`)
     process.stdout.write(`[maker-probe-v3] ${JSON.stringify(engine.summary())}\n`)
+    await dash?.stop()
   }
 }
 
