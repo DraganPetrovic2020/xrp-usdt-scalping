@@ -1,7 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
-import type { HelloEvent, LogEvent, OwnFillEvent, ProbeSnapshotEvent, RoundTripEvent, ServerEvent } from '@xrp/shared'
+import type { HelloEvent, LogEvent, OwnFillEvent, ProbeSnapshotEvent, RoundTripEvent, ServerEvent, ServiceEvent } from '@xrp/shared'
 
 /** `open`: events are flowing. `stale`: connected but no snapshot for a while. `down`: no connection to the bot. */
 export type Link = 'connecting' | 'open' | 'stale' | 'down'
@@ -14,6 +14,9 @@ export interface MidPoint {
 interface BotState {
   link: Link
   hello: HelloEvent | null
+  /** The bot service: idle / starting / running / stopping, current and last run. */
+  service: ServiceEvent | null
+  /** The latest snapshot of the current (or, when idle, the last) run. */
   probe: ProbeSnapshotEvent | null
   points: MidPoint[]
   roundTrips: RoundTripEvent[]
@@ -33,6 +36,7 @@ const capped = <T,>(xs: T[], max: number) => (xs.length > max ? xs.slice(xs.leng
 export const useBot = create<BotState>((set) => ({
   link: 'connecting',
   hello: null,
+  service: null,
   probe: null,
   points: [],
   roundTrips: [],
@@ -46,6 +50,9 @@ export const useBot = create<BotState>((set) => ({
       switch (ev.type) {
         case 'hello':
           return { hello: ev, lastEventAt: now }
+        case 'service':
+          // The service is the heartbeat while no run is active, so it also keeps the link "open".
+          return { service: ev, link: 'open', lastEventAt: now }
         case 'probeHistory':
           // A (re)connect: the bot's backlog replaces whatever we had.
           return {

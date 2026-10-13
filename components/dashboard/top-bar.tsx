@@ -1,18 +1,21 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Activity, Power } from 'lucide-react'
-import { sendStop } from '@/lib/bot-client'
+import { Activity, Play, Power } from 'lucide-react'
+import type { Mode } from '@xrp/shared'
+import { sendStart, sendStop } from '@/lib/bot-client'
 import { useBot, type Link } from '@/lib/bot-store'
 import { cn } from '@/lib/utils'
-import { duration } from './ui'
+import { clock, duration } from './ui'
 
 const LINK_LABEL: Record<Link, { text: string; color: string }> = {
   connecting: { text: 'CONNECTING', color: '#7d8590' },
   open: { text: 'CONNECTED', color: '#26a69a' },
   stale: { text: 'NO DATA', color: '#d29922' },
-  down: { text: 'BOT NOT RUNNING', color: '#ef5350' },
+  down: { text: 'SERVICE NOT RUNNING', color: '#ef5350' },
 }
+
+const SERVICE_LABEL = { idle: 'IDLE', starting: 'STARTING…', running: 'RUNNING', stopping: 'STOPPING…' } as const
 
 function Dot({ on, label }: { on: boolean; label: string }) {
   return (
@@ -24,11 +27,132 @@ function Dot({ on, label }: { on: boolean; label: string }) {
   )
 }
 
+function NumberField({ label, value, onChange, min, max, step }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step: number }) {
+  return (
+    <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
+      {label}
+      <input
+        type="number"
+        value={value}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-16 rounded border border-[#21262d] bg-[#0d1117] px-1.5 py-1 text-right text-[#e6edf3] tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]"
+      />
+    </label>
+  )
+}
+
+/** Start (paper or live) when the service is idle; Stop while a run is active. */
+function RunControls() {
+  const link = useBot((s) => s.link)
+  const service = useBot((s) => s.service)
+  const [mode, setMode] = useState<Mode>('paper')
+  const [roundTrips, setRoundTrips] = useState(30)
+  const [hours, setHours] = useState(4)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const connected = link === 'open' || link === 'stale'
+  if (!connected || !service) return null
+
+  const valid = Number.isInteger(roundTrips) && roundTrips >= 0 && roundTrips <= 1000 && hours > 0 && hours <= 24
+  const canCommand = service.commandsEnabled
+
+  const run = async (fn: () => ReturnType<typeof sendStop>) => {
+    setBusy(true)
+    setError(null)
+    const r = await fn()
+    setBusy(false)
+    if (!r.ok) setError(r.error)
+  }
+
+  const onStart = () => {
+    if (mode === 'live') {
+      const typed = window.prompt(
+        `START LIVE TRADING with real money on MEXC?\n\n${roundTrips > 0 ? `Until ${roundTrips} round trips, ` : ''}at most ${hours} h, $2 quotes.\n\nType LIVE to confirm:`,
+      )
+      if (typed !== 'LIVE') return
+    } else if (!window.confirm(`Start a PAPER run (no real orders)?${roundTrips > 0 ? ` Until ${roundTrips} round trips,` : ''} at most ${hours} h.`)) return
+    void run(() => sendStart(mode, hours, roundTrips))
+  }
+
+  const onStop = () => {
+    if (!window.confirm('Stop the run? It will cancel all quotes, flatten any exposure and finish.')) return
+    void run(sendStop)
+  }
+
+  const disabledReason = !canCommand ? 'Set the same BOT_CONTROL_TOKEN in bot/.env and .env.local to enable Start/Stop' : null
+
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {error && (
+        <span role="alert" className="max-w-90 text-xs text-[#f85149]">
+          {error}
+        </span>
+      )}
+      {disabledReason && <span className="max-w-75 text-[11px] text-[#d29922]">{disabledReason}</span>}
+
+      {service.state === 'idle' ? (
+        <>
+          <div role="radiogroup" aria-label="Mode" className="flex gap-1 rounded-md border border-[#21262d] p-0.5">
+            {(['paper', 'live'] as const).map((m) => {
+              const blocked = m === 'live' && !service.allowLive
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === m}
+                  disabled={blocked}
+                  title={blocked ? 'Live is disabled: set ALLOW_LIVE=true in bot/.env and restart the service' : undefined}
+                  onClick={() => setMode(m)}
+                  className={cn(
+                    'rounded px-2.5 py-1 font-mono text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40',
+                    mode === m ? (m === 'live' ? 'bg-[#da3633] text-white' : 'bg-[#58a6ff] text-[#0d1117]') : 'text-[#7d8590] hover:text-[#e6edf3]',
+                  )}
+                >
+                  {m.toUpperCase()}
+                </button>
+              )
+            })}
+          </div>
+          <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={1000} step={1} />
+          <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={24} step={0.5} />
+          <button
+            type="button"
+            onClick={onStart}
+            disabled={busy || !valid || !canCommand}
+            className={cn(
+              'flex items-center gap-2 rounded-md px-4 py-2 text-sm font-bold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] disabled:cursor-not-allowed disabled:bg-[#21262d] disabled:text-[#7d8590]',
+              mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]',
+            )}
+          >
+            <Play className="size-4" aria-hidden="true" />
+            {busy ? 'STARTING…' : mode === 'live' ? 'START LIVE' : 'START PAPER'}
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={onStop}
+          disabled={busy || service.state === 'stopping' || !canCommand}
+          className="flex items-center gap-2 rounded-md bg-[#da3633] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#f85149] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] disabled:cursor-not-allowed disabled:bg-[#21262d] disabled:text-[#7d8590]"
+        >
+          <Power className="size-4" aria-hidden="true" />
+          {service.state === 'stopping' ? 'STOPPING…' : 'STOP'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function TopBar() {
   const link = useBot((s) => s.link)
   const probe = useBot((s) => s.probe)
+  const service = useBot((s) => s.service)
   const [now, setNow] = useState(() => Date.now())
-  const [stopState, setStopState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1_000)
@@ -36,17 +160,11 @@ export function TopBar() {
   }, [])
 
   const connected = link === 'open' || link === 'stale'
-  const running = connected && probe?.running === true
+  const active = connected && service !== null && service.state !== 'idle'
   const status = LINK_LABEL[link]
-  const elapsed = probe ? now - probe.startedAt : 0
+  const mode = service?.run?.mode ?? probe?.mode
   const target = probe?.targetRoundTrips ?? 0
-
-  const onStop = async () => {
-    if (!window.confirm('Stop the bot? It will cancel all quotes, flatten any exposure and finish the run.')) return
-    setStopState({ busy: true, error: null })
-    const r = await sendStop()
-    setStopState({ busy: false, error: r.ok ? null : r.error })
-  }
+  const last = service?.lastRun
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-[#21262d] bg-[#161b22] px-4 py-2.5">
@@ -59,19 +177,16 @@ export function TopBar() {
           <span className={cn('size-2 rounded-full', link === 'open' && 'animate-pulse')} style={{ backgroundColor: status.color }} aria-hidden="true" />
           <span className="font-mono text-[11px] font-semibold" style={{ color: status.color }}>
             {status.text}
+            {connected && service && ` · ${SERVICE_LABEL[service.state]}`}
           </span>
         </span>
-        {probe && connected && (
-          <span
-            className={cn(
-              'rounded px-2 py-0.5 font-mono text-[11px] font-bold',
-              probe.mode === 'live' ? 'bg-[#da3633]/20 text-[#f85149]' : 'bg-[#58a6ff]/15 text-[#58a6ff]',
-            )}
-          >
-            {probe.mode === 'live' ? 'LIVE — REAL ORDERS' : 'PAPER'}
+        {active && mode && (
+          <span className={cn('rounded px-2 py-0.5 font-mono text-[11px] font-bold', mode === 'live' ? 'bg-[#da3633]/20 text-[#f85149]' : 'bg-[#58a6ff]/15 text-[#58a6ff]')}>
+            {mode === 'live' ? 'LIVE — REAL ORDERS' : 'PAPER'}
+            {service?.run?.adopted && ' (adopted)'}
           </span>
         )}
-        {probe && connected && (
+        {active && probe && (
           <span className="flex items-center gap-3">
             <Dot on={probe.streams.market} label="market" />
             <Dot on={probe.streams.private} label="fills" />
@@ -79,11 +194,10 @@ export function TopBar() {
         )}
       </div>
 
-      {probe && connected && (
+      {active && probe && (
         <div className="flex flex-wrap items-center gap-4 font-mono text-xs text-[#7d8590]">
           <span>
-            Run <span className="tabular-nums text-[#e6edf3]">{duration(elapsed)}</span> /{' '}
-            <span className="tabular-nums">{duration(probe.durationMs)}</span>
+            Run <span className="tabular-nums text-[#e6edf3]">{duration(now - probe.startedAt)}</span> / <span className="tabular-nums">{duration(probe.durationMs)}</span>
           </span>
           {target > 0 && (
             <span className="flex items-center gap-2">
@@ -100,22 +214,20 @@ export function TopBar() {
         </div>
       )}
 
-      <div className="flex items-center gap-3">
-        {stopState.error && (
-          <span role="alert" className="max-w-[320px] text-xs text-[#f85149]">
-            {stopState.error}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={onStop}
-          disabled={!running || stopState.busy}
-          className="flex items-center gap-2 rounded-md bg-[#da3633] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#f85149] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] disabled:cursor-not-allowed disabled:bg-[#21262d] disabled:text-[#7d8590]"
-        >
-          <Power className="size-4" aria-hidden="true" />
-          {stopState.busy ? 'STOPPING…' : probe && connected && !probe.running ? 'STOPPED' : 'STOP BOT'}
-        </button>
-      </div>
+      {connected && service?.state === 'idle' && last && (
+        <p className={cn('max-w-105 font-mono text-[11px]', last.error ? 'text-[#f85149]' : 'text-[#7d8590]')}>
+          Last run: {last.mode.toUpperCase()} ended {clock(last.endedAt)}
+          {last.verdict ? ` — ${last.verdict}` : ''}
+          {last.error ? ` — ${last.error}` : ''}
+        </p>
+      )}
+      {link === 'down' && (
+        <p className="font-mono text-[11px] text-[#7d8590]">
+          Start the service: <span className="text-[#e6edf3]">cd bot &amp;&amp; node --import tsx tools/bot-service.ts</span>
+        </p>
+      )}
+
+      <RunControls />
     </header>
   )
 }

@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect } from 'react'
-import { CommandResultSchema, ServerEventSchema, type CommandResult } from '@xrp/shared'
+import { CommandResultSchema, ServerEventSchema, type Command, type CommandResult, type Mode } from '@xrp/shared'
 import { useBot } from '@/lib/bot-store'
 
-const EVENT_TYPES = ['hello', 'probeHistory', 'probe', 'roundTrip', 'ownFill', 'log'] as const
+const EVENT_TYPES = ['hello', 'service', 'probeHistory', 'probe', 'roundTrip', 'ownFill', 'log'] as const
 const STALE_AFTER_MS = 5_000
 
 /** Connects to the bot's live stream (via the same-origin /api/bot/stream) for as long as the component is mounted. */
@@ -32,12 +32,16 @@ export function useBotStream(): void {
   }, [])
 }
 
-export async function sendStop(): Promise<CommandResult> {
+async function sendCommand(cmd: Command): Promise<CommandResult> {
   try {
-    const res = await fetch('/api/bot/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: 'stop' }) })
+    const res = await fetch('/api/bot/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) })
     const parsed = CommandResultSchema.safeParse(await res.json())
     return parsed.success ? parsed.data : { ok: false, error: `unexpected reply (HTTP ${res.status})` }
   } catch (err) {
     return { ok: false, error: String(err) }
   }
 }
+
+export const sendStop = () => sendCommand({ cmd: 'stop' })
+
+export const sendStart = (mode: Mode, hours: number, roundTrips: number) => sendCommand({ cmd: 'start', mode, hours, roundTrips })

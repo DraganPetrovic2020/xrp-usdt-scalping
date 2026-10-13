@@ -33,6 +33,7 @@ export function PriceChart({ className }: { className?: string }) {
   const fills = useBot((s) => s.fills)
   const link = useBot((s) => s.link)
   const hedgeSymbol = useBot((s) => s.probe?.hedge.symbol ?? 'XRPUSDT')
+  const serviceState = useBot((s) => s.service?.state)
   const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1])
   const [ref, { width, height }] = useElementSize<HTMLDivElement>()
 
@@ -103,7 +104,11 @@ export function PriceChart({ className }: { className?: string }) {
       <div ref={ref} className="relative min-h-[260px] flex-1">
         {visible.length < 2 ? (
           <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-xs text-[#7d8590]">
-            {link === 'down' ? 'Bot not running. Start it with: cd bot && node --import tsx tools/maker-probe-v3.ts --live' : 'Collecting price data…'}
+            {link === 'down'
+              ? 'Bot service not running. Start it with: cd bot && node --import tsx tools/bot-service.ts'
+              : serviceState === 'idle'
+                ? 'No run active — start one from the top bar.'
+                : 'Collecting price data…'}
           </p>
         ) : (
           width > 0 && (
