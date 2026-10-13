@@ -18,7 +18,7 @@ import {
   type UTCTimestamp,
   type WhitespaceData,
 } from 'lightweight-charts'
-import type { OwnFillEvent } from '@xrp/shared'
+import type { OwnFillEvent, ProbeOrderEvent } from '@xrp/shared'
 import { useBot, type Sample } from '@/lib/bot-store'
 import { COLORS } from './ui'
 
@@ -71,6 +71,27 @@ export function fillMarkers(fills: OwnFillEvent[], times: UTCTimestamp[], kind: 
   return out
 }
 
+/**
+ * The bot's own orders on a quoted pair as small marks at their limit price: ■ placed (side colour), ● cancelled or
+ * gone (grey), ● rejected (yellow). Fills are drawn separately (arrows with the quantity).
+ */
+export function orderMarkers(orders: ProbeOrderEvent[], times: UTCTimestamp[], symbol: string): SeriesMarker<Time>[] {
+  if (!times.length) return []
+  const out: SeriesMarker<Time>[] = []
+  let j = 0
+  for (const o of orders.filter((x) => x.kind === 'quote' && x.symbol === symbol && x.price !== null && x.action !== 'filled').sort((a, b) => a.ts - b.ts)) {
+    const t = Math.floor(o.ts / 1000)
+    if (t < times[0]!) continue
+    while (j + 1 < times.length && times[j + 1]! <= t) j++
+    const color = o.action === 'placed' ? (o.side === 'BUY' ? COLORS.green : COLORS.red) : o.action === 'rejected' ? COLORS.yellow : COLORS.muted
+    out.push({ time: times[j]!, position: 'atPriceMiddle', price: Number(o.price), shape: o.action === 'placed' ? 'square' : 'circle', color, size: 0.6 })
+  }
+  return out
+}
+
+/** Merge marker lists in time order (the chart requires sorted markers). */
+const byTime = (a: SeriesMarker<Time>, b: SeriesMarker<Time>) => (a.time as number) - (b.time as number)
+
 /** Feeds a series incrementally: setData() on a new history, update() for the tail otherwise. */
 class Feeder {
   private shown: Point[] = []
@@ -110,8 +131,8 @@ function specs(symbol: string, hedge: boolean): LineSpec[] {
     { label: 'Market bid', pick: (s) => p(s)?.bid ?? null, color: `${COLORS.green}88`, width: 1, style: LineStyle.Solid, step: true },
     { label: 'Market ask', pick: (s) => p(s)?.ask ?? null, color: `${COLORS.red}88`, width: 1, style: LineStyle.Solid, step: true },
     { label: 'Fair', pick: (s) => p(s)?.fair ?? null, color: COLORS.blue, width: 2, style: LineStyle.Solid, step: false, smoothable: true, markers: true },
-    { label: 'Our bid', pick: (s) => p(s)?.quoteBid ?? null, color: COLORS.green, width: 2, style: LineStyle.Dashed, step: true },
-    { label: 'Our ask', pick: (s) => p(s)?.quoteAsk ?? null, color: COLORS.red, width: 2, style: LineStyle.Dashed, step: true },
+    { label: 'Our bid', pick: (s) => p(s)?.quoteBid ?? null, color: `${COLORS.green}aa`, width: 1, style: LineStyle.Dotted, step: true },
+    { label: 'Our ask', pick: (s) => p(s)?.quoteAsk ?? null, color: `${COLORS.red}aa`, width: 1, style: LineStyle.Dotted, step: true },
   ]
 }
 
@@ -120,13 +141,17 @@ export interface PairChartProps {
   /** The liquid pair the bot hedges on (shows mid + hedge fills) vs a quoted thin pair. */
   hedge: boolean
   smooth: boolean
+  /** Draw the bot's order placements / cancellations as marks (quoted pairs). */
+  showOrderMarks: boolean
   /** Lets the parent sync zoom/pan and drive the window buttons. */
   onChart: (symbol: string, chart: IChartApi | null) => void
 }
 
-export function PairChart({ symbol, hedge, smooth, onChart }: PairChartProps) {
+export function PairChart({ symbol, hedge, smooth, showOrderMarks, onChart }: PairChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const smoothSeries = useRef<ISeriesApi<'Line'>[]>([])
+  const marksRef = useRef(showOrderMarks)
+  const redrawMarkers = useRef<() => void>(() => {})
 
   useEffect(() => {
     const el = containerRef.current
@@ -165,11 +190,11 @@ export function PairChart({ symbol, hedge, smooth, onChart }: PairChartProps) {
         lineStyle: sp.style,
         lineType: sp.step ? LineType.WithSteps : LineType.Curved,
         priceFormat: { type: 'price', precision: 5, minMove: 0.00001 },
-        lastValueVisible: sp.markers === true || sp.style === LineStyle.Dashed,
+        lastValueVisible: sp.markers === true || sp.style === LineStyle.Dotted,
         priceLineVisible: sp.markers === true,
         priceLineColor: sp.color,
         crosshairMarkerVisible: sp.markers === true,
-        title: sp.style === LineStyle.Dashed ? sp.label : '',
+        title: sp.style === LineStyle.Dotted ? sp.label : '',
       })
       return { sp, series, feeder: new Feeder(series) }
     })
@@ -178,23 +203,28 @@ export function PairChart({ symbol, hedge, smooth, onChart }: PairChartProps) {
     const markers = createSeriesMarkers(markerHost.series, [])
     onChart(symbol, chart)
 
-    let shownFills = -1
-    let shownTimes = ''
+    let shownKey = ''
+    let times: UTCTimestamp[] = []
+    const setMarkers = (st: ReturnType<typeof useBot.getState>) => {
+      const fills = fillMarkers(st.fills, times, hedge ? 'hedge' : 'quote', symbol)
+      const orders = !hedge && marksRef.current ? orderMarkers(st.orders, times, symbol) : []
+      markers.setMarkers([...orders, ...fills].sort(byTime))
+    }
     const render = (st: ReturnType<typeof useBot.getState>) => {
       const secs = perSecond(st.samples)
       let reset = false
       for (const f of feeders) reset = f.feeder.feed(line(secs, f.sp.pick)) || reset
-      const times = secs.map((x) => x.time)
-      const timeKey = `${times[0] ?? ''}`
-      if (reset || st.fills.length !== shownFills || timeKey !== shownTimes) {
-        markers.setMarkers(fillMarkers(st.fills, times, hedge ? 'hedge' : 'quote', symbol))
-        shownFills = st.fills.length
-        shownTimes = timeKey
+      times = secs.map((x) => x.time)
+      const key = `${times[0] ?? ''}|${st.fills.length}|${st.orders.length}|${marksRef.current}`
+      if (reset || key !== shownKey) {
+        setMarkers(st)
+        shownKey = key
       }
     }
+    redrawMarkers.current = () => render(useBot.getState())
     render(useBot.getState())
     const unsubscribe = useBot.subscribe((st, prev) => {
-      if (st.samples !== prev.samples || st.fills !== prev.fills) render(st)
+      if (st.samples !== prev.samples || st.fills !== prev.fills || st.orders !== prev.orders) render(st)
     })
     return () => {
       unsubscribe()
@@ -207,6 +237,11 @@ export function PairChart({ symbol, hedge, smooth, onChart }: PairChartProps) {
     for (const s of smoothSeries.current) s.applyOptions({ lineType: smooth ? LineType.Curved : LineType.Simple })
   }, [smooth])
 
+  useEffect(() => {
+    marksRef.current = showOrderMarks
+    redrawMarkers.current()
+  }, [showOrderMarks])
+
   const legend = hedge
     ? [
         { label: 'Bid / Ask', color: COLORS.muted, dash: false },
@@ -216,8 +251,9 @@ export function PairChart({ symbol, hedge, smooth, onChart }: PairChartProps) {
     : [
         { label: 'Market bid / ask', color: COLORS.muted, dash: false },
         { label: 'Fair', color: COLORS.blue, dash: false },
-        { label: 'Our orders', color: COLORS.text, dash: true },
-        { label: '▲▼ our fills', color: COLORS.text, dash: null },
+        { label: 'resting orders', color: COLORS.text, dash: true },
+        ...(showOrderMarks ? [{ label: '■ placed  ● cancelled', color: COLORS.text, dash: null }] : []),
+        { label: '▲▼ filled', color: COLORS.text, dash: null },
       ]
 
   return (
@@ -228,7 +264,7 @@ export function PairChart({ symbol, hedge, smooth, onChart }: PairChartProps) {
         <span className="text-[#7d8590]">{hedge ? 'hedge pair' : 'quoted'}</span>
         {legend.map((l) => (
           <span key={l.label} className="flex items-center gap-1 text-[#7d8590]">
-            {l.dash !== null && <span className="inline-block w-3 border-t-2" style={{ borderColor: l.color, borderStyle: l.dash ? 'dashed' : 'solid' }} aria-hidden="true" />}
+            {l.dash !== null && <span className="inline-block w-3 border-t-2" style={{ borderColor: l.color, borderStyle: l.dash ? 'dotted' : 'solid' }} aria-hidden="true" />}
             {l.label}
           </span>
         ))}

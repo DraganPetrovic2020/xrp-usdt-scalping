@@ -30,6 +30,7 @@ export function ChartsPanel({ className }: { className?: string }) {
   const serviceState = useBot((s) => s.service?.state)
   const [view, setView] = useState<string>('all')
   const [smooth, setSmooth] = useState(true)
+  const [orderMarks, setOrderMarks] = useState(true)
 
   const charts = useRef(new Map<string, IChartApi>())
   const handlers = useRef(new Map<string, (r: LogicalRange | null) => void>())
@@ -105,6 +106,10 @@ export function ChartsPanel({ className }: { className?: string }) {
               Exact
             </button>
           </div>
+          <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]" title="Mark every order the bot places (■) and cancels (●) at its price">
+            <input type="checkbox" checked={orderMarks} onChange={(e) => setOrderMarks(e.target.checked)} className="accent-[#58a6ff]" />
+            order marks
+          </label>
           <div role="group" aria-label="Time window" className="flex gap-1 rounded-md border border-[#21262d] p-0.5">
             {WINDOWS.map((w) => (
               <button key={w.label} type="button" onClick={() => showWindow(w.s)} className={cn(btn, off)}>
@@ -120,7 +125,7 @@ export function ChartsPanel({ className }: { className?: string }) {
     >
       <div className="relative flex min-h-[260px] flex-1 flex-col gap-1">
         {shown.map((s) => (
-          <PairChart key={s} symbol={s} hedge={s === hedgeSymbol} smooth={smooth} onChart={onChart} />
+          <PairChart key={s} symbol={s} hedge={s === hedgeSymbol} smooth={smooth} showOrderMarks={orderMarks} onChart={onChart} />
         ))}
         {!hasData && (
           <p className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#161b22] px-6 text-center text-xs text-[#7d8590]">
