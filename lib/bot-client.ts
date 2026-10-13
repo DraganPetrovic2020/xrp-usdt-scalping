@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import { CommandResultSchema, ServerEventSchema, type Command, type CommandResult, type Mode } from '@xrp/shared'
 import { useBot } from '@/lib/bot-store'
 
-const EVENT_TYPES = ['hello', 'service', 'probeHistory', 'probe', 'roundTrip', 'ownFill', 'log'] as const
+const EVENT_TYPES = ['hello', 'service', 'probeHistory', 'probe', 'roundTrip', 'ownFill', 'probeOrder', 'log'] as const
 const STALE_AFTER_MS = 5_000
 
 /** Connects to the bot's live stream (via the same-origin /api/bot/stream) for as long as the component is mounted. */

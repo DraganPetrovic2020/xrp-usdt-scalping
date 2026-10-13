@@ -274,6 +274,25 @@ export const OwnFillEventSchema = z.object({
   qty: DecimalStringSchema,
 })
 
+/**
+ * One action on one of the bot's orders: our post-only quotes on the thin pairs, the MARKET hedges on the liquid pair
+ * and the MARKET stablecoin rebalances. `reason` explains it (edge at placement, cancel reason, error, …).
+ */
+export const ProbeOrderEventSchema = z.object({
+  type: z.literal('probeOrder'),
+  ts: z.number().int(),
+  action: z.enum(['placed', 'cancelled', 'filled', 'rejected', 'failed', 'closed']),
+  kind: z.enum(['quote', 'hedge', 'rebalance']),
+  symbol: z.string(),
+  side: OrderSideSchema,
+  orderType: z.enum(['LIMIT_MAKER', 'MARKET']),
+  /** Limit price (quotes) or fill price; null for a MARKET order not yet filled. */
+  price: DecimalStringSchema.nullable(),
+  qty: DecimalStringSchema,
+  reason: z.string().nullable(),
+  clientOrderId: z.string(),
+})
+
 /** Sent once on connect, before live events: recent history so a (re)connected dashboard is not blank. */
 export const ProbeHistoryEventSchema = z.object({
   type: z.literal('probeHistory'),
@@ -282,6 +301,8 @@ export const ProbeHistoryEventSchema = z.object({
   roundTrips: z.array(RoundTripEventSchema),
   fills: z.array(OwnFillEventSchema),
   logs: z.array(LogEventSchema),
+  /** Optional: older bots do not send order activity. */
+  orders: z.array(ProbeOrderEventSchema).optional(),
 })
 
 /* ---------------- Bot service (starts / stops probe runs) ---------------- */
@@ -332,6 +353,7 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
   OwnFillEventSchema,
   ProbeHistoryEventSchema,
   ServiceEventSchema,
+  ProbeOrderEventSchema,
 ])
 
 export type HelloEvent = z.infer<typeof HelloEventSchema>
@@ -348,6 +370,7 @@ export type ProbeSnapshotEvent = z.infer<typeof ProbeSnapshotEventSchema>
 export type RoundTripEvent = z.infer<typeof RoundTripEventSchema>
 export type OwnFillEvent = z.infer<typeof OwnFillEventSchema>
 export type ProbeHistoryEvent = z.infer<typeof ProbeHistoryEventSchema>
+export type ProbeOrderEvent = z.infer<typeof ProbeOrderEventSchema>
 export type ServiceRun = z.infer<typeof ServiceRunSchema>
 export type ServiceLastRun = z.infer<typeof ServiceLastRunSchema>
 export type ServiceEvent = z.infer<typeof ServiceEventSchema>

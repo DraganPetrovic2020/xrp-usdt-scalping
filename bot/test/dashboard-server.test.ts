@@ -103,6 +103,7 @@ describe('dashboard server', () => {
   it('sends hello, history and the latest snapshot on connect, then live events — all schema-valid', async () => {
     const { base } = await start(null)
     server!.logLine('info', 'before connect')
+    server!.order({ type: 'probeOrder', ts: 1, action: 'placed', kind: 'quote', symbol: 'XRPUSD1', side: 'BUY', orderType: 'LIMIT_MAKER', price: '1.3600', qty: '1.47', reason: 'edge 5.10 bps from fair', clientOrderId: 'q1' })
     const evs = await readEvents(base, 8, () => {
       server!.fill(toOwnFillEvent({ kind: 'quote', symbol: 'XRPUSD1', side: 'BUY', price: 1.3602, qty: 1.47, ts: 1 }))
       server!.logLine('warn', 'after connect')
@@ -110,6 +111,7 @@ describe('dashboard server', () => {
     expect(evs.slice(0, 3).map((e) => e.type)).toEqual(['hello', 'probeHistory', 'probe'])
     const hist = evs[1] as Extract<ServerEvent, { type: 'probeHistory' }>
     expect(hist.logs.map((l) => l.msg)).toEqual(['before connect'])
+    expect(hist.orders?.map((o) => o.clientOrderId)).toEqual(['q1'])
     const types = evs.slice(3).map((e) => e.type)
     expect(types).toContain('ownFill')
     expect(types).toContain('log')

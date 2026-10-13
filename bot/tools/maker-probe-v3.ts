@@ -48,6 +48,7 @@ import { parseArgs } from 'node:util'
 import { MexcWsClient, mexcBookTickerChannel, mexcDealsChannel } from '../src/exchange/mexc-spot/ws-client.js'
 import { DashboardServer, toOwnFillEvent, toRoundTripEvent } from './dashboard-server.js'
 import { parseTradeFee, type AccountFee } from './fee-check.js'
+import { OrderFeed } from './order-feed.js'
 import { ceilTo, floorTo, measureServerOffset, mexcExchange, publicGet, SignedClient, type BookTop, type MyTrade, type ProbeExchange } from './maker-probe.js'
 import { edgeBps, loadPairs, type V2Pair } from './maker-probe-v2.js'
 
@@ -1442,6 +1443,7 @@ async function main(): Promise<void> {
   const dir = path.join(BOT_ROOT, 'data', 'probes-v3', `${stamp}${cfg.live ? '' : '-paper'}`)
   mkdirSync(dir, { recursive: true })
   let dash: DashboardServer | null = null
+  const orderFeed = new OrderFeed(HEDGE_SYMBOL)
   const log = (m: string) => {
     const line = `${new Date().toISOString()} ${m}\n`
     process.stderr.write(line)
@@ -1456,6 +1458,7 @@ async function main(): Promise<void> {
         const f = e as unknown as OwnFill & { t: number }
         dash.fill(toOwnFillEvent({ kind: e.type === 'quoteFill' ? 'quote' : 'hedge', symbol: f.symbol, side: f.side, price: f.price, qty: f.qty, ts: f.t }))
       } else if (e.type === 'roundTrip') dash.roundTrip(toRoundTripEvent(e as unknown as RoundTrip, Date.now()))
+      for (const ev of orderFeed.fromEvent(e, Date.now())) dash.order(ev)
     } catch (err) {
       process.stderr.write(`dashboard event failed: ${String(err)}\n`)
     }

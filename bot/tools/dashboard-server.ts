@@ -18,6 +18,7 @@ import {
   type CommandResult,
   type LogEvent,
   type OwnFillEvent,
+  type ProbeOrderEvent,
   type ProbeSnapshotEvent,
   type RoundTripEvent,
   type ServerEvent,
@@ -113,6 +114,7 @@ export interface DashboardServerOptions {
 const MAX_ROUND_TRIPS = 500
 const MAX_FILLS = 500
 const MAX_LOGS = 200
+const MAX_ORDERS = 500
 
 export class DashboardServer {
   private server: Server | null = null
@@ -121,6 +123,7 @@ export class DashboardServer {
   private readonly roundTrips: RoundTripEvent[] = []
   private readonly fills: OwnFillEvent[] = []
   private readonly logs: LogEvent[] = []
+  private readonly orders: ProbeOrderEvent[] = []
   private seq = 0
   private lastPointAt = 0
   private timer: NodeJS.Timeout | null = null
@@ -158,6 +161,11 @@ export class DashboardServer {
 
   fill(ev: OwnFillEvent): void {
     push(this.fills, ev, MAX_FILLS)
+    this.broadcast(ev)
+  }
+
+  order(ev: ProbeOrderEvent): void {
+    push(this.orders, ev, MAX_ORDERS)
     this.broadcast(ev)
   }
 
@@ -204,7 +212,7 @@ export class DashboardServer {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
     const st = this.snapshot()
     res.write(sse({ type: 'hello', v: PROTOCOL_VERSION, botVersion: this.o.botVersion, mode: st?.mode ?? 'paper', halted: false }))
-    res.write(sse({ type: 'probeHistory', points: [...this.points], roundTrips: [...this.roundTrips], fills: [...this.fills], logs: [...this.logs] }))
+    res.write(sse({ type: 'probeHistory', points: [...this.points], roundTrips: [...this.roundTrips], fills: [...this.fills], logs: [...this.logs], orders: [...this.orders] }))
     if (st) res.write(sse(st))
     this.clients.add(res)
     res.on('close', () => this.clients.delete(res))

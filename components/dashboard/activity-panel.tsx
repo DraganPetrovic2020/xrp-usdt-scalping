@@ -4,21 +4,24 @@ import { useState } from 'react'
 import { useBot } from '@/lib/bot-store'
 import { cn } from '@/lib/utils'
 import { FillsTable } from './fills-table'
+import { OrdersTable } from './orders-table'
 import { RoundTripsTable } from './round-trips-table'
 import { Panel } from './ui'
 
-type Tab = 'roundTrips' | 'fills'
+type Tab = 'roundTrips' | 'fills' | 'orders'
 
-/** Bottom-left panel: round-trip results or the raw fills, plus how busy the quoting has been. */
+/** Bottom-left panel: round-trip results, the raw fills, or every order action — plus how busy the quoting has been. */
 export function ActivityPanel({ className }: { className?: string }) {
   const [tab, setTab] = useState<Tab>('roundTrips')
   const roundTrips = useBot((s) => s.roundTrips.length)
   const fills = useBot((s) => s.fills.length)
+  const orders = useBot((s) => s.orders.length)
   const placements = useBot((s) => s.probe?.totals.placements)
   const cancels = useBot((s) => s.probe?.totals.cancels)
   const tabs: { id: Tab; label: string }[] = [
     { id: 'roundTrips', label: `Round trips (${roundTrips})` },
     { id: 'fills', label: `Fills (${fills})` },
+    { id: 'orders', label: `Orders (${orders})` },
   ]
   return (
     <Panel
@@ -49,7 +52,7 @@ export function ActivityPanel({ className }: { className?: string }) {
       }
     >
       <div role="tabpanel" className="min-h-0 flex-1 overflow-auto">
-        {tab === 'roundTrips' ? <RoundTripsTable /> : <FillsTable />}
+        {tab === 'roundTrips' ? <RoundTripsTable /> : tab === 'fills' ? <FillsTable /> : <OrdersTable />}
       </div>
     </Panel>
   )

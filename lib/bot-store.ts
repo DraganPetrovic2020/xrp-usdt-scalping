@@ -1,7 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
-import type { HelloEvent, LogEvent, OwnFillEvent, ProbeSnapshotEvent, RoundTripEvent, ServerEvent, ServiceEvent } from '@xrp/shared'
+import type { HelloEvent, LogEvent, OwnFillEvent, ProbeOrderEvent, ProbeSnapshotEvent, RoundTripEvent, ServerEvent, ServiceEvent } from '@xrp/shared'
 
 /** `open`: events are flowing. `stale`: connected but no snapshot for a while. `down`: no connection to the bot. */
 export type Link = 'connecting' | 'open' | 'stale' | 'down'
@@ -21,6 +21,8 @@ interface BotState {
   points: MidPoint[]
   roundTrips: RoundTripEvent[]
   fills: OwnFillEvent[]
+  /** Every order action: quotes placed / cancelled / filled, hedges, rebalances. */
+  orders: ProbeOrderEvent[]
   logs: LogEvent[]
   lastEventAt: number
   setLink: (link: Link) => void
@@ -30,6 +32,7 @@ interface BotState {
 const POINTS_MAX = 60 * 60 // one per second, one hour
 const LIST_MAX = 500
 const LOGS_MAX = 300
+const ORDERS_MAX = 1_000
 
 const capped = <T,>(xs: T[], max: number) => (xs.length > max ? xs.slice(xs.length - max) : xs)
 
@@ -41,6 +44,7 @@ export const useBot = create<BotState>((set) => ({
   points: [],
   roundTrips: [],
   fills: [],
+  orders: [],
   logs: [],
   lastEventAt: 0,
   setLink: (link) => set({ link }),
@@ -59,6 +63,7 @@ export const useBot = create<BotState>((set) => ({
             points: ev.points.map((p) => ({ ts: p.ts, mid: Number(p.mid) })),
             roundTrips: ev.roundTrips,
             fills: ev.fills,
+            orders: ev.orders ?? [],
             logs: ev.logs,
             lastEventAt: now,
           }
@@ -71,6 +76,8 @@ export const useBot = create<BotState>((set) => ({
         }
         case 'roundTrip':
           return { roundTrips: capped([...s.roundTrips, ev], LIST_MAX), lastEventAt: now }
+        case 'probeOrder':
+          return { orders: capped([...s.orders, ev], ORDERS_MAX), lastEventAt: now }
         case 'ownFill':
           return { fills: capped([...s.fills, ev], LIST_MAX), lastEventAt: now }
         case 'log':
