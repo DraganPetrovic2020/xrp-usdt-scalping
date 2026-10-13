@@ -19,6 +19,7 @@ import {
   type LogEvent,
   type OwnFillEvent,
   type ProbeOrderEvent,
+  type ProbeSample,
   type ProbeSnapshotEvent,
   type RoundTripEvent,
   type ServerEvent,
@@ -77,6 +78,16 @@ export function toProbeEvent(st: DashboardState, seq: number): ProbeSnapshotEven
   }
 }
 
+/** The per-second chart sample carried in the connect history (the dashboard builds the same from live snapshots). */
+export function toSample(snap: ProbeSnapshotEvent): ProbeSample {
+  const quote = (p: ProbeSnapshotEvent['pairs'][number], side: 'BUY' | 'SELL') => p.quotes.find((q) => q.side === side && q.state === 'open')?.price ?? null
+  return {
+    ts: snap.ts,
+    hedge: { bid: snap.hedge.bid, ask: snap.hedge.ask },
+    pairs: snap.pairs.map((p) => ({ symbol: p.symbol, bid: p.bid, ask: p.ask, fair: p.fair, quoteBid: quote(p, 'BUY'), quoteAsk: quote(p, 'SELL') })),
+  }
+}
+
 export function toRoundTripEvent(r: RoundTrip, ts: number): RoundTripEvent {
   return {
     type: 'roundTrip',
@@ -120,6 +131,7 @@ export class DashboardServer {
   private server: Server | null = null
   private readonly clients = new Set<ServerResponse>()
   private readonly points: { ts: number; mid: string }[] = []
+  private readonly samples: ProbeSample[] = []
   private readonly roundTrips: RoundTripEvent[] = []
   private readonly fills: OwnFillEvent[] = []
   private readonly logs: LogEvent[] = []
@@ -187,10 +199,14 @@ export class DashboardServer {
   private tick(): void {
     const snap = this.snapshot()
     if (!snap) return
-    if (snap.ts - this.lastPointAt >= 1_000 && snap.hedge.bid !== null && snap.hedge.ask !== null) {
+    if (snap.ts - this.lastPointAt >= 1_000) {
       this.lastPointAt = snap.ts
-      const mid = (Number(snap.hedge.bid) + Number(snap.hedge.ask)) / 2
-      push(this.points, { ts: snap.ts, mid: ds(mid, 5) }, (this.o.historyMinutes ?? 30) * 60)
+      const keep = (this.o.historyMinutes ?? 30) * 60
+      push(this.samples, toSample(snap), keep)
+      if (snap.hedge.bid !== null && snap.hedge.ask !== null) {
+        const mid = (Number(snap.hedge.bid) + Number(snap.hedge.ask)) / 2
+        push(this.points, { ts: snap.ts, mid: ds(mid, 5) }, keep)
+      }
     }
     this.broadcast(snap)
   }
@@ -212,7 +228,7 @@ export class DashboardServer {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
     const st = this.snapshot()
     res.write(sse({ type: 'hello', v: PROTOCOL_VERSION, botVersion: this.o.botVersion, mode: st?.mode ?? 'paper', halted: false }))
-    res.write(sse({ type: 'probeHistory', points: [...this.points], roundTrips: [...this.roundTrips], fills: [...this.fills], logs: [...this.logs], orders: [...this.orders] }))
+    res.write(sse({ type: 'probeHistory', points: [...this.points], roundTrips: [...this.roundTrips], fills: [...this.fills], logs: [...this.logs], orders: [...this.orders], samples: [...this.samples] }))
     if (st) res.write(sse(st))
     this.clients.add(res)
     res.on('close', () => this.clients.delete(res))

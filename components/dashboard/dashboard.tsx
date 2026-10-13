@@ -2,9 +2,9 @@
 
 import { useBotStream } from '@/lib/bot-client'
 import { ActivityPanel } from './activity-panel'
+import { ChartsPanel } from './charts-panel'
 import { LogPanel } from './log-panel'
 import { PairsPanel } from './pairs-panel'
-import { PriceChart } from './price-chart'
 import { RiskPanel } from './risk-panel'
 import { StatsBar } from './stats-bar'
 import { TopBar } from './top-bar'
@@ -16,7 +16,7 @@ export default function Dashboard() {
       <TopBar />
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-[320px_1fr_300px]">
         <PairsPanel />
-        <PriceChart className="order-first md:col-span-2 xl:order-none xl:col-span-1" />
+        <ChartsPanel className="order-first min-h-[520px] md:col-span-2 xl:order-none xl:col-span-1 xl:min-h-0" />
         <div className="flex min-h-0 flex-col gap-2">
           <StatsBar />
           <RiskPanel className="flex-1" />

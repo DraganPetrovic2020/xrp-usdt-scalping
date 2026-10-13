@@ -293,6 +293,23 @@ export const ProbeOrderEventSchema = z.object({
   clientOrderId: z.string(),
 })
 
+/** One per-second sample of every pair the bot watches, for the dashboard's per-pair charts. */
+export const ProbeSampleSchema = z.object({
+  ts: z.number().int(),
+  hedge: z.object({ bid: DecimalStringSchema.nullable(), ask: DecimalStringSchema.nullable() }),
+  pairs: z.array(
+    z.object({
+      symbol: z.string(),
+      bid: DecimalStringSchema.nullable(),
+      ask: DecimalStringSchema.nullable(),
+      fair: DecimalStringSchema.nullable(),
+      /** Our resting buy / sell quote price at that moment (null = none on the book). */
+      quoteBid: DecimalStringSchema.nullable(),
+      quoteAsk: DecimalStringSchema.nullable(),
+    }),
+  ),
+})
+
 /** Sent once on connect, before live events: recent history so a (re)connected dashboard is not blank. */
 export const ProbeHistoryEventSchema = z.object({
   type: z.literal('probeHistory'),
@@ -303,6 +320,8 @@ export const ProbeHistoryEventSchema = z.object({
   logs: z.array(LogEventSchema),
   /** Optional: older bots do not send order activity. */
   orders: z.array(ProbeOrderEventSchema).optional(),
+  /** Optional: per-pair samples (older bots only send `points`). */
+  samples: z.array(ProbeSampleSchema).optional(),
 })
 
 /* ---------------- Bot service (starts / stops probe runs) ---------------- */
@@ -371,6 +390,7 @@ export type RoundTripEvent = z.infer<typeof RoundTripEventSchema>
 export type OwnFillEvent = z.infer<typeof OwnFillEventSchema>
 export type ProbeHistoryEvent = z.infer<typeof ProbeHistoryEventSchema>
 export type ProbeOrderEvent = z.infer<typeof ProbeOrderEventSchema>
+export type ProbeSample = z.infer<typeof ProbeSampleSchema>
 export type ServiceRun = z.infer<typeof ServiceRunSchema>
 export type ServiceLastRun = z.infer<typeof ServiceLastRunSchema>
 export type ServiceEvent = z.infer<typeof ServiceEventSchema>

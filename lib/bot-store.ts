@@ -1,14 +1,48 @@
 'use client'
 
 import { create } from 'zustand'
-import type { HelloEvent, LogEvent, OwnFillEvent, ProbeOrderEvent, ProbeSnapshotEvent, RoundTripEvent, ServerEvent, ServiceEvent } from '@xrp/shared'
+import type { HelloEvent, LogEvent, OwnFillEvent, ProbeOrderEvent, ProbeSample, ProbeSnapshotEvent, RoundTripEvent, ServerEvent, ServiceEvent } from '@xrp/shared'
 
 /** `open`: events are flowing. `stale`: connected but no snapshot for a while. `down`: no connection to the bot. */
 export type Link = 'connecting' | 'open' | 'stale' | 'down'
 
-export interface MidPoint {
+/** One pair at one second, as numbers for the charts (null = no value at that moment). */
+export interface PairSample {
+  bid: number | null
+  ask: number | null
+  fair: number | null
+  /** Our resting buy / sell quote (null = none on the book). */
+  quoteBid: number | null
+  quoteAsk: number | null
+}
+
+/** All watched pairs at one second. */
+export interface Sample {
   ts: number
-  mid: number
+  hedgeBid: number | null
+  hedgeAsk: number | null
+  pairs: Record<string, PairSample>
+}
+
+const n = (x: string | null | undefined) => (x === null || x === undefined ? null : Number(x))
+
+function fromWire(w: ProbeSample): Sample {
+  return {
+    ts: w.ts,
+    hedgeBid: n(w.hedge.bid),
+    hedgeAsk: n(w.hedge.ask),
+    pairs: Object.fromEntries(w.pairs.map((p) => [p.symbol, { bid: n(p.bid), ask: n(p.ask), fair: n(p.fair), quoteBid: n(p.quoteBid), quoteAsk: n(p.quoteAsk) }])),
+  }
+}
+
+function fromSnapshot(ev: ProbeSnapshotEvent): Sample {
+  const quote = (p: ProbeSnapshotEvent['pairs'][number], side: 'BUY' | 'SELL') => n(p.quotes.find((q) => q.side === side && q.state === 'open')?.price)
+  return {
+    ts: ev.ts,
+    hedgeBid: n(ev.hedge.bid),
+    hedgeAsk: n(ev.hedge.ask),
+    pairs: Object.fromEntries(ev.pairs.map((p) => [p.symbol, { bid: n(p.bid), ask: n(p.ask), fair: n(p.fair), quoteBid: quote(p, 'BUY'), quoteAsk: quote(p, 'SELL') }])),
+  }
 }
 
 interface BotState {
@@ -18,7 +52,8 @@ interface BotState {
   service: ServiceEvent | null
   /** The latest snapshot of the current (or, when idle, the last) run. */
   probe: ProbeSnapshotEvent | null
-  points: MidPoint[]
+  /** About one per second, for the per-pair charts (newest last). */
+  samples: Sample[]
   roundTrips: RoundTripEvent[]
   fills: OwnFillEvent[]
   /** Every order action: quotes placed / cancelled / filled, hedges, rebalances. */
@@ -29,7 +64,7 @@ interface BotState {
   apply: (ev: ServerEvent) => void
 }
 
-const POINTS_MAX = 60 * 60 // one per second, one hour
+const SAMPLES_MAX = 60 * 60 // one per second, one hour
 const LIST_MAX = 500
 const LOGS_MAX = 300
 const ORDERS_MAX = 1_000
@@ -41,7 +76,7 @@ export const useBot = create<BotState>((set) => ({
   hello: null,
   service: null,
   probe: null,
-  points: [],
+  samples: [],
   roundTrips: [],
   fills: [],
   orders: [],
@@ -60,7 +95,8 @@ export const useBot = create<BotState>((set) => ({
         case 'probeHistory':
           // A (re)connect: the bot's backlog replaces whatever we had.
           return {
-            points: ev.points.map((p) => ({ ts: p.ts, mid: Number(p.mid) })),
+            // Older bots only send the hedge-pair mid: chart that alone.
+            samples: ev.samples ? ev.samples.map(fromWire) : ev.points.map((p) => ({ ts: p.ts, hedgeBid: Number(p.mid), hedgeAsk: Number(p.mid), pairs: {} })),
             roundTrips: ev.roundTrips,
             fills: ev.fills,
             orders: ev.orders ?? [],
@@ -68,11 +104,9 @@ export const useBot = create<BotState>((set) => ({
             lastEventAt: now,
           }
         case 'probe': {
-          const bid = ev.hedge.bid === null ? null : Number(ev.hedge.bid)
-          const ask = ev.hedge.ask === null ? null : Number(ev.hedge.ask)
-          const last = s.points.at(-1)
-          const points = bid !== null && ask !== null && (!last || ev.ts - last.ts >= 1_000) ? capped([...s.points, { ts: ev.ts, mid: (bid + ask) / 2 }], POINTS_MAX) : s.points
-          return { probe: ev, points, link: 'open', lastEventAt: now }
+          const last = s.samples.at(-1)
+          const samples = !last || ev.ts - last.ts >= 1_000 ? capped([...s.samples, fromSnapshot(ev)], SAMPLES_MAX) : s.samples
+          return { probe: ev, samples, link: 'open', lastEventAt: now }
         }
         case 'roundTrip':
           return { roundTrips: capped([...s.roundTrips, ev], LIST_MAX), lastEventAt: now }

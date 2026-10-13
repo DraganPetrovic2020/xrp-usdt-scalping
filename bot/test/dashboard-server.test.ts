@@ -144,3 +144,27 @@ describe('dashboard server', () => {
     expect((await fetch(`${base}/`)).status).toBe(404)
   })
 })
+
+describe('dashboard chart samples', () => {
+  it('a sample carries every pair with its market, fair value and our OPEN quotes only', async () => {
+    const { toSample } = await import('../tools/dashboard-server.js')
+    const snap = toProbeEvent(
+      {
+        ...STATE,
+        pairs: [
+          {
+            ...STATE.pairs[0]!,
+            quotes: [
+              { side: 'BUY', price: 1.3602, qty: 1.47, edgeBps: 5, state: 'open' },
+              { side: 'SELL', price: 1.3616, qty: 1.46, edgeBps: 5, state: 'placing' },
+            ],
+          },
+        ],
+      },
+      1,
+    )
+    const s = toSample(snap)
+    expect(s).toEqual({ ts: snap.ts, hedge: { bid: '1.36120', ask: '1.36130' }, pairs: [{ symbol: 'XRPUSD1', bid: '1.3590', ask: '1.3640', fair: '1.360901', quoteBid: '1.3602', quoteAsk: null }] })
+    expect(ServerEventSchema.parse({ type: 'probeHistory', points: [], roundTrips: [], fills: [], logs: [], samples: [s] })).toBeTruthy()
+  })
+})
