@@ -101,7 +101,7 @@ export interface Trade {
   symbol: string
   enteredAt: number
   exitedAt: number
-  reason: 'signal' | 'liquidation' | 'delisted' | 'end'
+  reason: 'signal' | 'liquidation' | 'end'
   /** All per unit notional. */
   funding: number
   basis: number
@@ -157,18 +157,9 @@ function countAtOrBefore(ev: FundingEvent[], t: number): number {
   return lo
 }
 
-export interface SimOptions {
-  /** Start trading (and the equity curve) here; earlier data only warms up the signal. */
-  from?: number
-  /** Close a held coin at its last known prices once it has had no candle for this many hours (forward test). */
-  delistAfterH?: number
-}
-
-export function simulate(coins: CoinSeries[], cfg: CarryConfig, opts: SimOptions = {}): SimResult {
+export function simulate(coins: CoinSeries[], cfg: CarryConfig): SimResult {
   const idx = coins.map((c) => new Map(c.hours.map((h, i) => [h, i])))
-  const lastSeen = coins.map(() => -1)
-  const computedStart = Math.max(Math.min(...coins.map((c) => c.hours[0] ?? Infinity)), Math.min(...coins.map((c) => (c.funding[0]?.t ?? Infinity) + cfg.signalWindowH * HOUR)))
-  const start = opts.from !== undefined ? Math.max(computedStart, opts.from) : computedStart
+  const start = Math.max(Math.min(...coins.map((c) => c.hours[0] ?? Infinity)), Math.min(...coins.map((c) => (c.funding[0]?.t ?? Infinity) + cfg.signalWindowH * HOUR)))
   const end = Math.max(...coins.map((c) => c.hours.at(-1) ?? -Infinity))
   const notional = 1 / (cfg.slots * (1 + 1 / cfg.leverage))
   const open = new Map<number, Position>()
@@ -200,18 +191,6 @@ export function simulate(coins: CoinSeries[], cfg: CarryConfig, opts: SimOptions
         fundingPtr[ci]!++
       }
     })
-    coins.forEach((_, ci) => {
-      const i = idx[ci]!.get(t)
-      if (i !== undefined) lastSeen[ci] = i
-    })
-    // 1b. delisted (forward test): no candle for too long -> close at the last known prices.
-    if (opts.delistAfterH !== undefined) {
-      for (const p of [...open.values()]) {
-        const c = coins[p.coin]!
-        const li = lastSeen[p.coin]!
-        if (li >= 0 && t - c.hours[li]! >= opts.delistAfterH * HOUR) close(p, t, c.indexClose[li]!, c.perpClose[li]!, 'delisted')
-      }
-    }
     // 2. liquidations (hourly high through the short's liquidation price).
     for (const p of [...open.values()]) {
       const c = coins[p.coin]!
@@ -367,7 +346,7 @@ const CACHE = path.join(BOT_ROOT, 'data', 'funding-carry', 'cache')
 const SPOT = 'https://api.mexc.com'
 const FUT = 'https://contract.mexc.com'
 
-export async function getJson<T>(url: string): Promise<T> {
+async function getJson<T>(url: string): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(15_000) })
@@ -393,17 +372,7 @@ interface ContractDetail {
   maintenanceMarginRate: number
 }
 
-export interface UniverseEntry {
-  symbol: string
-  spotSymbol: string
-  spotTakerFee: number
-  perpTakerFee: number
-  maintenanceMargin: number
-  spotHalfSpread: number
-  perpHalfSpread: number
-}
-
-export async function loadUniverse(log: (m: string) => void): Promise<UniverseEntry[]> {
+async function loadUniverse(log: (m: string) => void) {
   const details = (await getJson<{ data: ContractDetail[] }>(`${FUT}/api/v1/contract/detail`)).data
   const tickers = (await getJson<{ data: { symbol: string; amount24: number; bid1: number; ask1: number }[] }>(`${FUT}/api/v1/contract/ticker`)).data
   const info = (await getJson<{ symbols: Record<string, unknown>[] }>(`${SPOT}/api/v3/exchangeInfo`)).symbols
@@ -413,7 +382,7 @@ export async function loadUniverse(log: (m: string) => void): Promise<UniverseEn
   const sInfo = new Map(info.map((s) => [String(s.symbol), s]))
   const sVol = new Map(spot24.map((s) => [s.symbol, Number(s.quoteVolume)]))
   const sBook = new Map(book.map((b) => [b.symbol, b]))
-  const out: UniverseEntry[] = []
+  const out: { contract: ContractDetail; spotSymbol: string; spotTakerFee: number; spotHalfSpread: number; perpHalfSpread: number }[] = []
   for (const c of details) {
     if (c.settleCoin !== 'USDT' || c.futureType !== 1 || c.state !== 0 || !c.apiAllowed || !c.symbol.endsWith('_USDT')) continue
     const t = tk.get(c.symbol)
@@ -426,10 +395,8 @@ export async function loadUniverse(log: (m: string) => void): Promise<UniverseEn
     const ask = Number(b.askPrice)
     if (!(bid > 0 && ask > bid && t.bid1 > 0 && t.ask1 > t.bid1)) continue
     out.push({
-      symbol: c.symbol,
+      contract: c,
       spotSymbol,
-      perpTakerFee: c.takerFeeRate,
-      maintenanceMargin: c.maintenanceMarginRate,
       spotTakerFee: Number(s.takerCommission ?? 0.0005),
       spotHalfSpread: (ask - bid) / (ask + bid),
       perpHalfSpread: (t.ask1 - t.bid1) / (t.ask1 + t.bid1),
@@ -439,14 +406,12 @@ export async function loadUniverse(log: (m: string) => void): Promise<UniverseEn
   return out
 }
 
-/** Newest first, page by page; stops once a page reaches back to `stopAt` (incremental) or the history ends. */
-export async function fetchFunding(symbol: string, stopAt = Number.NEGATIVE_INFINITY): Promise<FundingEvent[]> {
+async function fetchFunding(symbol: string): Promise<FundingEvent[]> {
   const all: FundingEvent[] = []
   for (let page = 1; ; page++) {
     const d = (await getJson<{ data: { totalPage: number; resultList: { fundingRate: number; settleTime: number }[] } }>(`${FUT}/api/v1/contract/funding_rate/history?symbol=${symbol}&page_num=${page}&page_size=1000`)).data
     for (const r of d.resultList) all.push({ t: r.settleTime, rate: Number(r.fundingRate) })
     if (page >= d.totalPage || !d.resultList.length) break
-    if (Math.min(...d.resultList.map((r) => r.settleTime)) <= stopAt) break
   }
   return all.sort((a, b) => a.t - b.t)
 }
@@ -461,64 +426,26 @@ async function fetchKlines(kind: 'perp' | 'index', symbol: string, fromMs: numbe
   return out
 }
 
-/** Cached raw history of one perpetual: funding settlements, perp [hourEnd, close, high], index [hourEnd, close]. */
-export interface RawCoin {
-  funding: FundingEvent[]
-  perp: [number, number, number][]
-  index: [number, number][]
-}
-
-/** Merge two raw histories; `b` wins where both have the same timestamp (the newer download). */
-export function mergeRaw(a: RawCoin, b: RawCoin): RawCoin {
-  const f = new Map(a.funding.map((e) => [e.t, e]))
-  for (const e of b.funding) f.set(e.t, e)
-  const p = new Map(a.perp.map((x) => [x[0], x]))
-  for (const x of b.perp) p.set(x[0], x)
-  const i = new Map(a.index.map((x) => [x[0], x]))
-  for (const x of b.index) i.set(x[0], x)
-  return {
-    funding: [...f.values()].sort((x, y) => x.t - y.t),
-    perp: [...p.values()].sort((x, y) => x[0] - y[0]),
-    index: [...i.values()].sort((x, y) => x[0] - y[0]),
-  }
-}
-
-/**
- * Cached history for `symbol`: 'cached' uses the cache as is, 'full' downloads everything, 'incremental' downloads
- * the newest funding page and the candles since the last cached hour (re-fetching the last 3 h, which may have been
- * incomplete) and merges them in.
- */
-export async function coinHistory(symbol: string, mode: 'cached' | 'full' | 'incremental'): Promise<RawCoin | null> {
-  const file = path.join(CACHE, `${symbol}.json`)
-  const cached: RawCoin | null = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as RawCoin) : null
-  if (cached && mode === 'cached') return cached
-  let raw: RawCoin
-  if (!cached || mode === 'full') {
-    const funding = await fetchFunding(symbol)
+async function loadCoin(u: Awaited<ReturnType<typeof loadUniverse>>[number], refresh: boolean): Promise<CoinSeries | null> {
+  const file = path.join(CACHE, `${u.contract.symbol}.json`)
+  let raw: { funding: FundingEvent[]; perp: [number, number, number][]; index: [number, number][] }
+  if (!refresh && existsSync(file)) raw = JSON.parse(readFileSync(file, 'utf8'))
+  else {
+    const funding = await fetchFunding(u.contract.symbol)
     if (funding.length < 10) return null
-    const perp = await fetchKlines('perp', symbol, funding[0]!.t, Date.now())
-    const index = await fetchKlines('index', symbol, funding[0]!.t, Date.now())
+    const from = funding[0]!.t
+    const to = Date.now()
+    const perp = await fetchKlines('perp', u.contract.symbol, from, to)
+    const index = await fetchKlines('index', u.contract.symbol, from, to)
     raw = { funding, perp: [...perp].map(([t, x]) => [t, x.close, x.high]), index: [...index].map(([t, x]) => [t, x.close]) }
-  } else {
-    const since = Math.max(cached.perp.at(-1)?.[0] ?? 0, 0) - 4 * HOUR
-    const funding = await fetchFunding(symbol, cached.funding.at(-1)?.t ?? Number.NEGATIVE_INFINITY)
-    const perp = await fetchKlines('perp', symbol, since, Date.now())
-    const index = await fetchKlines('index', symbol, since, Date.now())
-    raw = mergeRaw(cached, { funding, perp: [...perp].map(([t, x]) => [t, x.close, x.high]), index: [...index].map(([t, x]) => [t, x.close]) })
+    writeFileSync(file, JSON.stringify(raw))
   }
-  mkdirSync(CACHE, { recursive: true })
-  writeFileSync(file, JSON.stringify(raw))
-  return raw
-}
-
-/** Join perp and index candles hour by hour and attach the coin's cost parameters. */
-export function toSeries(u: UniverseEntry, raw: RawCoin): CoinSeries {
   const index = new Map(raw.index)
   const hours: number[] = []
   const perpClose: number[] = []
   const perpHigh: number[] = []
   const indexClose: number[] = []
-  for (const [t, close, high] of [...raw.perp].sort((a, b) => a[0] - b[0])) {
+  for (const [t, close, high] of raw.perp.sort((a, b) => a[0] - b[0])) {
     const ix = index.get(t)
     if (ix === undefined || !(close > 0) || !(ix > 0)) continue
     hours.push(t)
@@ -526,16 +453,17 @@ export function toSeries(u: UniverseEntry, raw: RawCoin): CoinSeries {
     perpHigh.push(high)
     indexClose.push(ix)
   }
+  if (hours.length < 24 * 7) return null
   return {
-    symbol: u.symbol,
+    symbol: u.contract.symbol,
     funding: raw.funding,
     hours,
     perpClose,
     perpHigh,
     indexClose,
     spotTakerFee: u.spotTakerFee,
-    perpTakerFee: u.perpTakerFee,
-    maintenanceMargin: u.maintenanceMargin,
+    perpTakerFee: u.contract.takerFeeRate,
+    maintenanceMargin: u.contract.maintenanceMarginRate,
     spotHalfSpread: u.spotHalfSpread,
     perpHalfSpread: u.perpHalfSpread,
   }
@@ -551,11 +479,10 @@ async function main(): Promise<void> {
   const coins: CoinSeries[] = []
   for (const [n, u] of universe.entries()) {
     try {
-      const raw = await coinHistory(u.symbol, values.refresh === true ? 'full' : 'cached')
-      const c = raw && toSeries(u, raw)
-      if (c && c.hours.length >= 24 * 7) coins.push(c)
+      const c = await loadCoin(u, values.refresh === true)
+      if (c) coins.push(c)
     } catch (err) {
-      log(`skip ${u.symbol}: ${String(err)}`)
+      log(`skip ${u.contract.symbol}: ${String(err)}`)
     }
     if ((n + 1) % 20 === 0) log(`loaded ${n + 1}/${universe.length}`)
   }
