@@ -16,6 +16,7 @@ import {
   DecimalStringSchema,
   FillSchema,
   ModeSchema,
+  OrderSideSchema,
   OrderStateSchema,
   SignalSchema,
   TimeframeSchema,
@@ -91,6 +92,98 @@ export const LogEventSchema = z.object({
   ts: z.number().int(),
 })
 
+/* ---------------- Probe v3 (cross-pair maker) ---------------- */
+
+/** One of our resting post-only quotes. `edgeBps` = distance from fair value in our favour (null without a fair). */
+export const ProbeQuoteSchema = z.object({
+  side: OrderSideSchema,
+  price: DecimalStringSchema,
+  qty: DecimalStringSchema,
+  edgeBps: DecimalStringSchema.nullable(),
+  state: z.enum(['placing', 'open', 'cancelling']),
+})
+
+/** A quoted thin pair: its fair value (from the liquid legs), its top of book, and our quotes on it. */
+export const ProbePairSchema = z.object({
+  symbol: z.string(),
+  quoteAsset: z.string(),
+  fair: DecimalStringSchema.nullable(),
+  bid: DecimalStringSchema.nullable(),
+  ask: DecimalStringSchema.nullable(),
+  quotes: z.array(ProbeQuoteSchema),
+})
+
+/** Throttled live state of the probe (~4 Hz). */
+export const ProbeSnapshotEventSchema = z.object({
+  type: z.literal('probe'),
+  seq: z.number().int().nonnegative(),
+  ts: z.number().int(),
+  mode: ModeSchema,
+  /** False once a stop has been requested (the bot is cleaning up or finished). */
+  running: z.boolean(),
+  stopReason: z.string().nullable(),
+  startedAt: z.number().int(),
+  durationMs: z.number().int().nonnegative(),
+  /** 0 = no round-trip target. */
+  targetRoundTrips: z.number().int().nonnegative(),
+  streams: z.object({ market: z.boolean(), private: z.boolean() }),
+  hedge: z.object({ symbol: z.string(), bid: DecimalStringSchema.nullable(), ask: DecimalStringSchema.nullable() }),
+  pairs: z.array(ProbePairSchema),
+  exposure: z.object({ xrp: DecimalStringSchema, usd: DecimalStringSchema, maxUsd: DecimalStringSchema, blocked: z.boolean() }),
+  /** Free balances by asset as last read from the exchange (empty in paper mode). */
+  balances: z.record(z.string(), DecimalStringSchema),
+  totals: z.object({
+    quoteFills: z.number().int().nonnegative(),
+    roundTrips: z.number().int().nonnegative(),
+    realizedUsd: DecimalStringSchema,
+    meanPnlBps: DecimalStringSchema.nullable(),
+    meanEdgeAtFillBps: DecimalStringSchema.nullable(),
+    meanHedgeSlippageBps: DecimalStringSchema.nullable(),
+    hedgeDelayP50Ms: z.number().int().nullable(),
+    raceLost: z.number().int().nonnegative(),
+    hedgeFailures: z.number().int().nonnegative(),
+    rebalances: z.number().int().nonnegative(),
+    placements: z.number().int().nonnegative(),
+  }),
+  verdict: z.string(),
+})
+
+/** One hedged round trip (a quote fill and the hedge that flattened it). */
+export const RoundTripEventSchema = z.object({
+  type: z.literal('roundTrip'),
+  ts: z.number().int(),
+  symbol: z.string(),
+  side: OrderSideSchema,
+  usd: DecimalStringSchema,
+  pnlUsd: DecimalStringSchema,
+  pnlBps: DecimalStringSchema,
+  edgeAtFillBps: DecimalStringSchema.nullable(),
+  hedgeSlippageBps: DecimalStringSchema.nullable(),
+  hedgeDelayMs: z.number().int(),
+  raceLost: z.boolean(),
+})
+
+/** One of our fills: a quote fill on a thin pair or a hedge fill on the liquid pair. */
+export const OwnFillEventSchema = z.object({
+  type: z.literal('ownFill'),
+  ts: z.number().int(),
+  kind: z.enum(['quote', 'hedge']),
+  symbol: z.string(),
+  side: OrderSideSchema,
+  price: DecimalStringSchema,
+  qty: DecimalStringSchema,
+})
+
+/** Sent once on connect, before live events: recent history so a (re)connected dashboard is not blank. */
+export const ProbeHistoryEventSchema = z.object({
+  type: z.literal('probeHistory'),
+  /** About one point per second: mid of the hedge pair. */
+  points: z.array(z.object({ ts: z.number().int(), mid: DecimalStringSchema })),
+  roundTrips: z.array(RoundTripEventSchema),
+  fills: z.array(OwnFillEventSchema),
+  logs: z.array(LogEventSchema),
+})
+
 export const ServerEventSchema = z.discriminatedUnion('type', [
   HelloEventSchema,
   SnapshotEventSchema,
@@ -100,6 +193,10 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
   StatsEventSchema,
   StatusEventSchema,
   LogEventSchema,
+  ProbeSnapshotEventSchema,
+  RoundTripEventSchema,
+  OwnFillEventSchema,
+  ProbeHistoryEventSchema,
 ])
 
 export type HelloEvent = z.infer<typeof HelloEventSchema>
@@ -110,6 +207,12 @@ export type FillEvent = z.infer<typeof FillEventSchema>
 export type StatsEvent = z.infer<typeof StatsEventSchema>
 export type StatusEvent = z.infer<typeof StatusEventSchema>
 export type LogEvent = z.infer<typeof LogEventSchema>
+export type ProbeQuote = z.infer<typeof ProbeQuoteSchema>
+export type ProbePair = z.infer<typeof ProbePairSchema>
+export type ProbeSnapshotEvent = z.infer<typeof ProbeSnapshotEventSchema>
+export type RoundTripEvent = z.infer<typeof RoundTripEventSchema>
+export type OwnFillEvent = z.infer<typeof OwnFillEventSchema>
+export type ProbeHistoryEvent = z.infer<typeof ProbeHistoryEventSchema>
 export type ServerEvent = z.infer<typeof ServerEventSchema>
 export type ServerEventType = ServerEvent['type']
 

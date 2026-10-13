@@ -58,3 +58,57 @@ describe('CommandSchema', () => {
     expect(CommandSchema.safeParse({ cmd: 'setMode', mode: 'yolo' }).success).toBe(false)
   })
 })
+
+describe('probe v3 events', () => {
+  const probe = {
+    type: 'probe',
+    seq: 3,
+    ts: 1_760_000_000_000,
+    mode: 'live',
+    running: true,
+    stopReason: null,
+    startedAt: 1_760_000_000_000,
+    durationMs: 14_400_000,
+    targetRoundTrips: 30,
+    streams: { market: true, private: true },
+    hedge: { symbol: 'XRPUSDT', bid: '1.3612', ask: '1.3613' },
+    pairs: [
+      {
+        symbol: 'XRPUSD1',
+        quoteAsset: 'USD1',
+        fair: '1.360901',
+        bid: '1.3590',
+        ask: '1.3640',
+        quotes: [{ side: 'BUY', price: '1.3602', qty: '1.47', edgeBps: '5.15', state: 'open' }],
+      },
+    ],
+    exposure: { xrp: '0', usd: '0', maxUsd: '3.98', blocked: false },
+    balances: { USDT: '10.5', XRP: '5.93' },
+    totals: {
+      quoteFills: 2,
+      roundTrips: 2,
+      realizedUsd: '0.0007',
+      meanPnlBps: '1.72',
+      meanEdgeAtFillBps: '3.92',
+      meanHedgeSlippageBps: '0.73',
+      hedgeDelayP50Ms: 143,
+      raceLost: 1,
+      hedgeFailures: 0,
+      rebalances: 1,
+      placements: 42,
+    },
+    verdict: 'INCOMPLETE',
+  } as const
+
+  it('round-trips a probe snapshot, a round trip and the connect history through JSON', () => {
+    const rt = { type: 'roundTrip', ts: 1, symbol: 'XRPUSDC', side: 'BUY', usd: '1.99', pnlUsd: '-0.0005', pnlBps: '-2.61', edgeAtFillBps: '-0.77', hedgeSlippageBps: '1.11', hedgeDelayMs: 486, raceLost: true } as const
+    const fill = { type: 'ownFill', ts: 1, kind: 'hedge', symbol: 'XRPUSDT', side: 'SELL', price: '1.3551', qty: '1.47' } as const
+    const hist = { type: 'probeHistory', points: [{ ts: 1, mid: '1.36125' }], roundTrips: [rt], fills: [fill], logs: [{ type: 'log', level: 'info', msg: 'hi', ts: 1 }] } as const
+    for (const ev of [probe, rt, fill, hist]) expect(ServerEventSchema.parse(JSON.parse(JSON.stringify(ev)))).toEqual(ev)
+  })
+
+  it('rejects a snapshot with a numeric price', () => {
+    const bad = { ...probe, hedge: { symbol: 'XRPUSDT', bid: 1.3612, ask: '1.3613' } }
+    expect(ServerEventSchema.safeParse(bad).success).toBe(false)
+  })
+})
