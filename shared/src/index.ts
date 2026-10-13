@@ -230,6 +230,9 @@ export const ProbeSnapshotEventSchema = z.object({
   hedge: z.object({ symbol: z.string(), bid: DecimalStringSchema.nullable(), ask: DecimalStringSchema.nullable() }),
   pairs: z.array(ProbePairSchema),
   exposure: z.object({ xrp: DecimalStringSchema, usd: DecimalStringSchema, maxUsd: DecimalStringSchema, blocked: z.boolean() }),
+  /** v3.2: quoting mode and momentum guard. Optional: older bots omit them. */
+  regime: z.enum(['calm', 'normal']).optional(),
+  guard: z.object({ bidsOffMs: z.number().int().nonnegative(), asksOffMs: z.number().int().nonnegative(), triggers: z.number().int().nonnegative() }).optional(),
   /** Free balances by asset as last read from the exchange (empty in paper mode). */
   balances: z.record(z.string(), DecimalStringSchema),
   totals: z.object({
@@ -263,6 +266,8 @@ export const RoundTripEventSchema = z.object({
   hedgeSlippageBps: DecimalStringSchema.nullable(),
   hedgeDelayMs: z.number().int(),
   raceLost: z.boolean(),
+  /** v3.2: the quote was a calm (tight) or normal (wide) one. Optional: older bots omit it. */
+  regime: z.enum(['calm', 'normal']).optional(),
 })
 
 /** One of our fills: a quote fill on a thin pair or a hedge fill on the liquid pair. */

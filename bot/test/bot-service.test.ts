@@ -20,6 +20,8 @@ function state(live: boolean): DashboardState {
     hedge: { symbol: 'XRPUSDT', bid: 1.3612, ask: 1.3613 },
     pairs: [],
     exposure: { xrp: 0, usd: 0, maxUsd: 0, blocked: false },
+    regime: 'normal',
+    guard: { bidsOffMs: 0, asksOffMs: 0, triggers: 0 },
     balances: {},
     totals: { quoteFills: 0, roundTrips: 0, realizedUsd: 0, meanPnlBps: null, meanEdgeAtFillBps: null, meanHedgeSlippageBps: null, hedgeDelayP50Ms: null, raceLost: 0, hedgeFailures: 0, rebalances: 0, placements: 0, cancels: 0 },
     verdict: '',

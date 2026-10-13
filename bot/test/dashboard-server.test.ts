@@ -27,6 +27,8 @@ const STATE: DashboardState = {
     },
   ],
   exposure: { xrp: -0.0000001, usd: 0, maxUsd: 3.98, blocked: false },
+  regime: 'normal',
+  guard: { bidsOffMs: 0, asksOffMs: 0, triggers: 0 },
   balances: { USDT: 10.5, XRP: 5.93 },
   totals: { quoteFills: 0, roundTrips: 0, realizedUsd: 0, meanPnlBps: null, meanEdgeAtFillBps: null, meanHedgeSlippageBps: null, hedgeDelayP50Ms: null, raceLost: 0, hedgeFailures: 0, rebalances: 0, placements: 4, cancels: 0 },
   verdict: 'paper run (no verdict)',
@@ -48,9 +50,9 @@ describe('dashboard wire conversion', () => {
   })
 
   it('converts round trips and fills', () => {
-    const rt = toRoundTripEvent({ symbol: 'XRPUSDC', side: 'BUY', usd: 1.99, pnlUsd: -0.00052, pnlBps: -2.611, edgeAtFillBps: null, hedgeDelayMs: 486.4, hedgeSlippageBps: 1.1, jump: false, raceLost: true }, 5)
+    const rt = toRoundTripEvent({ symbol: 'XRPUSDC', side: 'BUY', usd: 1.99, pnlUsd: -0.00052, pnlBps: -2.611, edgeAtFillBps: null, hedgeDelayMs: 486.4, hedgeSlippageBps: 1.1, jump: false, raceLost: true, regime: 'calm' }, 5)
     expect(ServerEventSchema.parse(rt)).toEqual(rt)
-    expect(rt).toMatchObject({ pnlBps: '-2.61', edgeAtFillBps: null, hedgeDelayMs: 486 })
+    expect(rt).toMatchObject({ pnlBps: '-2.61', edgeAtFillBps: null, hedgeDelayMs: 486, regime: 'calm' })
     const f = toOwnFillEvent({ kind: 'hedge', symbol: 'XRPUSDT', side: 'SELL', price: 1.3551, qty: 1.47, ts: 9 })
     expect(f).toMatchObject({ price: '1.3551', qty: '1.47' })
     expect(toOwnFillEvent({ kind: 'quote', symbol: 'X', side: 'BUY', price: 100, qty: 10, ts: 9 })).toMatchObject({ price: '100', qty: '10' })

@@ -97,8 +97,10 @@ function setup(over: Partial<V3Config> = {}, live = true) {
   const clock = { t: 1_760_000_000_000 }
   const ex = new FakeV3()
   const logs: string[] = []
-  // The v3.1 spread rule is off here (XRPUSDC's test spread is 4.4 bps); it has its own tests below.
-  const engine = new MakerProbeV3({ ...DEFAULT_V3, live, minMarketSpreadBps: 0, ...over }, [XRPUSD1, XRPUSDC], HEDGE, {
+  // These tests pin the v3 quoting (5 / 2.5 bps, 100 ms feed) and switch off the v3.1 spread rule (XRPUSDC's test
+  // spread is 4.4 bps) and the v3.2 guard and calm quoting; each of those has its own tests below.
+  const V3_BASE = { marginBps: 5, cancelEdgeBps: 2.5, tooFarEdgeBps: 15, minMarketSpreadBps: 0, feedInterval: '100ms' as const, guardMoveBps: 0, calmMarginBps: 0 }
+  const engine = new MakerProbeV3({ ...DEFAULT_V3, live, ...V3_BASE, ...over }, [XRPUSD1, XRPUSDC], HEDGE, {
     ex: live ? ex : null,
     marketPublic: ex,
     now: () => clock.t,
@@ -541,5 +543,94 @@ describe('maker probe v3.1 - spread rule', () => {
     const { ex, run } = setup({ minMarketSpreadBps: 0 })
     await run(1)
     expect(new Set(ex.placed.map((p) => p.symbol))).toEqual(new Set(['XRPUSD1', 'XRPUSDC']))
+  })
+})
+
+describe('maker probe v3.2 - faster prices, momentum guard, calm quoting', () => {
+  /** Advance `n` seconds with XRPUSDT at bid/ask (everything else as in the default feed). */
+  const stepper = (h: ReturnType<typeof setup>) => async (n: number, bid = 1.3713, ask = 1.3715) => {
+    for (let i = 0; i < n; i++) {
+      h.feed(bid, ask)
+      await h.engine.tick()
+      await h.engine.flush()
+      h.clock.t += 1_000
+    }
+  }
+  const count = (h: ReturnType<typeof setup>, side: 'BUY' | 'SELL') => h.ex.placed.filter((p) => p.side === side).length
+
+  it('pre-registered v3.2 settings', () => {
+    expect(DEFAULT_V3).toMatchObject({
+      feedInterval: '10ms',
+      marginBps: 10,
+      cancelEdgeBps: 5,
+      tooFarEdgeBps: 20,
+      guardMoveBps: 2,
+      guardWindowMs: 1_000,
+      guardPauseMs: 5_000,
+      calmMarginBps: 3,
+      calmCancelEdgeBps: 1.5,
+      calmWindowMs: 5_000,
+      calmMaxRangeBps: 1,
+      calmExitRangeBps: 2,
+      minMarketSpreadBps: 8,
+    })
+  })
+
+  it('subscribes to the 10 ms streams', () => {
+    const h = setup({ feedInterval: '10ms' })
+    expect(h.engine.channels().every((c) => c.includes('@10ms@'))).toBe(true)
+  })
+
+  it('guard: XRP falling ≥ 2 bps in 1 s pulls our bids at once and keeps them off 5 s; asks keep quoting', async () => {
+    const h = setup({ guardMoveBps: 2 })
+    const step = stepper(h)
+    await step(3)
+    const openBids = [...h.ex.open.values()].filter((o) => o.side === 'BUY').map((o) => o.clientOrderId)
+    expect(openBids).toHaveLength(2)
+    const sellsBefore = count(h, 'SELL')
+    await step(1, 1.3683, 1.3685) // −22 bps
+    expect(h.logs.filter((l) => l.startsWith('GUARD: XRP falling'))).toHaveLength(1)
+    expect(h.ex.cancelled).toEqual(expect.arrayContaining(openBids))
+    const bidsAfterDrop = count(h, 'BUY')
+    await step(3, 1.3683, 1.3685) // still inside the 5 s pause
+    expect(count(h, 'BUY')).toBe(bidsAfterDrop)
+    expect(count(h, 'SELL')).toBeGreaterThan(sellsBefore) // asks re-quoted at the new fair
+    await step(3, 1.3683, 1.3685) // pause over
+    expect(count(h, 'BUY')).toBeGreaterThan(bidsAfterDrop)
+    expect(h.engine.summary().totals.guardTriggers).toBe(1)
+  })
+
+  it('calm: after 5 s of a still XRPUSDT, wide quotes are replaced by tight ones; a move brings the wide ones back', async () => {
+    const h = setup({ marginBps: 10, cancelEdgeBps: 5, tooFarEdgeBps: 20, calmMarginBps: 3, calmCancelEdgeBps: 1.5 })
+    const step = stepper(h)
+    const usd1Bid = () => h.engine.dashboardState().pairs.find((p) => p.symbol === 'XRPUSD1')!.quotes.find((q) => q.side === 'BUY' && q.state === 'open')
+    await step(2)
+    expect(h.engine.dashboardState().regime).toBe('normal')
+    expect(usd1Bid()!.edgeBps!).toBeGreaterThan(9)
+    await step(7)
+    expect(h.engine.dashboardState().regime).toBe('calm')
+    const tight = usd1Bid()!
+    expect(tight.edgeBps!).toBeGreaterThanOrEqual(1.5)
+    expect(tight.edgeBps!).toBeLessThan(4)
+    const calmIds = [...h.ex.open.values()].map((o) => o.clientOrderId)
+    await step(1, 1.3715, 1.3717) // +1.5 bps: an XRP tick or two — still calm (hysteresis: leave only above 2 bps)
+    expect(h.engine.dashboardState().regime).toBe('calm')
+    await step(1, 1.3717, 1.3719) // +2.9 bps over the window: no longer calm (guard is off in this test)
+    expect(h.engine.dashboardState().regime).toBe('normal')
+    expect(h.ex.cancelled).toEqual(expect.arrayContaining(calmIds))
+    await step(3, 1.3717, 1.3719)
+    expect(usd1Bid()!.edgeBps!).toBeGreaterThan(9)
+  })
+
+  it('round trips record the mode of the quote that filled', async () => {
+    const h = setup({ marginBps: 10, cancelEdgeBps: 5, tooFarEdgeBps: 20, calmMarginBps: 3, calmCancelEdgeBps: 1.5 })
+    await stepper(h)(9)
+    const bid = [...h.ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
+    h.engine.onOwnFill(h.fill({ symbol: 'XRPUSD1', orderId: bid.orderId, tradeId: 'c1', side: 'BUY', price: bid.price, qty: bid.origQty }))
+    await h.engine.flush()
+    const hedge = h.ex.hedgesSent.at(-1)!
+    h.engine.onOwnFill(h.fill({ symbol: 'XRPUSDT', orderId: 'hc1', tradeId: 'hc1', clientOrderId: hedge.clientOrderId, side: 'SELL', price: 1.3713, qty: Number(hedge.quantity), isMaker: false }))
+    expect(h.engine.roundTrips.at(-1)!.regime).toBe('calm')
+    expect(h.engine.summary().totals.byRegime).toMatchObject({ calm: { roundTrips: 1 }, normal: { roundTrips: 0 } })
   })
 })

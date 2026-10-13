@@ -9,6 +9,13 @@ import { clock, fmt, num, signed, tone } from './ui'
 const COLUMNS: Column<RoundTripEvent>[] = [
   { key: 'ts', header: 'Time', sort: (r) => r.ts, cell: (r) => <span className="text-[#7d8590]">{clock(r.ts)}</span> },
   { key: 'symbol', header: 'Pair', sort: (r) => r.symbol, cell: (r) => <span className="text-[#e6edf3]">{r.symbol}</span> },
+  {
+    key: 'regime',
+    header: 'Mode',
+    title: 'Was the filled quote a calm (tight) or normal (wide) one?',
+    sort: (r) => r.regime ?? null,
+    cell: (r) => (r.regime ? <span className={r.regime === 'calm' ? 'text-[#26a69a]' : 'text-[#7d8590]'}>{r.regime}</span> : <span className="text-[#7d8590]">—</span>),
+  },
   { key: 'side', header: 'Side', sort: (r) => r.side, cell: (r) => <span className={cn('font-bold', r.side === 'BUY' ? 'text-[#26a69a]' : 'text-[#ef5350]')}>{r.side}</span> },
   { key: 'usd', header: 'Size $', sort: (r) => num(r.usd), cell: (r) => <span className="tabular-nums text-[#e6edf3]">{fmt(r.usd, 2)}</span> },
   {

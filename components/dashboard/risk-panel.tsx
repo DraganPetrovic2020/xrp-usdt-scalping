@@ -30,6 +30,28 @@ export function RiskPanel({ className }: { className?: string }) {
             <span className="font-bold text-[#ef5350]">PAUSED (exposure)</span>
           </Row>
         )}
+        {probe.regime && (
+          <Row label="Quoting mode">
+            <span
+              style={{ color: probe.regime === 'calm' ? COLORS.green : COLORS.text }}
+              title={probe.regime === 'calm' ? 'XRP is still: quotes sit close to fair value to win more fills' : 'XRP is moving (or not calm long enough): quotes keep the wide cushion'}
+            >
+              {probe.regime === 'calm' ? 'CALM · tight quotes' : 'NORMAL · wide quotes'}
+            </span>
+          </Row>
+        )}
+        {probe.guard && (
+          <Row label="Momentum guard">
+            <span style={{ color: probe.guard.bidsOffMs || probe.guard.asksOffMs ? COLORS.yellow : COLORS.text }} title="Pulls our quotes on the side about to be run over when XRPUSDT moves fast">
+              {probe.guard.bidsOffMs > 0
+                ? `bids off ${Math.ceil(probe.guard.bidsOffMs / 1000)} s`
+                : probe.guard.asksOffMs > 0
+                  ? `asks off ${Math.ceil(probe.guard.asksOffMs / 1000)} s`
+                  : 'ready'}
+              <span className="text-[#7d8590]"> · {probe.guard.triggers}×</span>
+            </span>
+          </Row>
+        )}
         <Row label="Hedge delay p50">{t.hedgeDelayP50Ms === null ? '—' : `${t.hedgeDelayP50Ms} ms`}</Row>
         <Row label="Hedge slippage">{t.meanHedgeSlippageBps === null ? '—' : `${fmt(t.meanHedgeSlippageBps, 2)} bps`}</Row>
         <Row label="Hedge failures">

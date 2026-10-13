@@ -9,7 +9,8 @@
  *   Stop cleanly at any time: create the file bot/data/STOP (or press Ctrl+C ONCE in a plain-node run).
  *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
  *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
- *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5] [--min-spread-bps 8] [--no-rebalance]
+ *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
+ *       [--calm-margin-bps 3 (0 = off)] [--guard-bps 2 (0 = off)] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
@@ -18,6 +19,18 @@
  * Quoting (from v2): fair = mid(XRPUSDT) / mid(QUOTEUSDT) from the 100 ms book-ticker stream; post-only bid at
  * fair·(1−m) and ask at fair·(1+m), kept inside the spread; cancelled IMMEDIATELY when the edge vs the current fair
  * leaves [cancelEdgeBps, tooFarEdgeBps], or when data is stale / a stream is down.
+ *
+ * v3.2 (cancel sooner, lose less, quote tighter when it is safe):
+ *   - prices come from the 10 ms book-ticker stream (was 100 ms): fair value reacts up to ~90 ms sooner;
+ *   - momentum guard: when XRPUSDT's mid moves ≥ guardMoveBps (2) within guardWindowMs (1 s), the quotes on the side
+ *     about to be run over are cancelled at once — XRP falling → our bids, rising → our asks — and that side stays off
+ *     for guardPauseMs (5 s); the other side keeps quoting;
+ *   - normal quotes sit marginBps (10) from fair and are cancelled below cancelEdgeBps (5) — a wider cushion, so a fill
+ *     that slips through after a move still has edge left;
+ *   - calm quotes: once XRPUSDT's mid has stayed within calmMaxRangeBps (1) over calmWindowMs (5 s), and until that
+ *     range exceeds calmExitRangeBps (2) or a guard fires, quotes sit only calmMarginBps (3) from fair (cancelled below calmCancelEdgeBps, 1.5) to win more of the ordinary
+ *     flow; as soon as XRP starts moving they are cancelled and re-placed as normal quotes. Every round trip records
+ *     which mode its quote was in.
  *
  * v3.1 spread rule: a pair is quoted only while its market spread (best ask − best bid) is ≥ minMarketSpreadBps
  * (8 bps). Below that, someone else already quotes tighter than our margin, our quotes would sit behind them and
@@ -148,6 +161,19 @@ export interface V3Config {
   cancelEdgeBps: number
   /** v3.1: quote a pair only while its market spread is at least this (bps); 0 = always quote. */
   minMarketSpreadBps: number
+  /** v3.2: book-ticker stream interval. */
+  feedInterval: '100ms' | '10ms'
+  /** v3.2 momentum guard: XRPUSDT mid move (bps) within guardWindowMs that pulls the endangered side; 0 = off. */
+  guardMoveBps: number
+  guardWindowMs: number
+  guardPauseMs: number
+  /** v3.2 calm quoting: margin / cancel edge while XRPUSDT is calm; calmMarginBps 0 = off. */
+  calmMarginBps: number
+  calmCancelEdgeBps: number
+  calmWindowMs: number
+  calmMaxRangeBps: number
+  /** Hysteresis: once calm, stay calm until the calm-window range exceeds this (XRP ticks would otherwise flip it). */
+  calmExitRangeBps: number
   tooFarEdgeBps: number
   placeThrottleMs: number
   staleDataMs: number
@@ -190,10 +216,19 @@ export const DEFAULT_V3: V3Config = {
   live: false,
   durationMs: 4 * 3_600_000,
   orderUsd: 2,
-  marginBps: 5,
-  cancelEdgeBps: 2.5,
+  marginBps: 10,
+  cancelEdgeBps: 5,
   minMarketSpreadBps: 8,
-  tooFarEdgeBps: 15,
+  feedInterval: '10ms',
+  guardMoveBps: 2,
+  guardWindowMs: 1_000,
+  guardPauseMs: 5_000,
+  calmMarginBps: 3,
+  calmCancelEdgeBps: 1.5,
+  calmWindowMs: 5_000,
+  calmMaxRangeBps: 1,
+  calmExitRangeBps: 2,
+  tooFarEdgeBps: 20,
   placeThrottleMs: 2_000,
   staleDataMs: 3_000,
   minHedgeUsd: 1.05,
@@ -248,7 +283,12 @@ interface Quote {
   state: QuoteState
   cancelReason?: string
   cancelRequestedAt?: number
+  /** v3.2: placed as a calm (tight) or normal (wide) quote. */
+  regime: Regime
 }
+
+/** v3.2 quoting mode: calm = tight quotes while XRP is still; normal = the wide cushion. */
+export type Regime = 'calm' | 'normal'
 
 interface Hedge {
   clientOrderId: string
@@ -279,6 +319,7 @@ export interface OwnFill {
 }
 
 interface QuoteFillRec {
+  regime: Regime
   key: string
   symbol: string
   side: Side
@@ -308,6 +349,8 @@ export interface RoundTrip {
   hedgeSlippageBps: number | null
   jump: boolean
   raceLost: boolean
+  /** v3.2: mode of the quote that filled. */
+  regime: Regime
 }
 
 export interface Rebalance {
@@ -346,6 +389,9 @@ export interface DashboardState {
     quotes: { side: Side; price: number; qty: number; edgeBps: number | null; state: 'placing' | 'open' | 'cancelling' }[]
   }[]
   exposure: { xrp: number; usd: number; maxUsd: number; blocked: boolean }
+  /** v3.2: current quoting mode and the momentum guard (ms left per pulled side). */
+  regime: Regime
+  guard: { bidsOffMs: number; asksOffMs: number; triggers: number }
   balances: Record<string, number>
   totals: {
     quoteFills: number
@@ -423,6 +469,12 @@ export class MakerProbeV3 {
   private errorSince: number | null = null
   /** Pairs currently paused by the v3.1 spread rule. */
   private readonly spreadPaused = new Set<string>()
+  /** v3.2: recent XRPUSDT mids (for the momentum guard and the calm test), oldest first. */
+  private readonly hedgeMids: { t: number; mid: number }[] = []
+  /** v3.2: a side is pulled by the momentum guard until this time. */
+  private readonly guardUntil: Record<Side, number> = { BUY: 0, SELL: 0 }
+  private guardTriggers = 0
+  private regime: Regime = 'normal'
   private lastRebalance = Number.NEGATIVE_INFINITY
   private rebalanceBackoffUntil = 0
   private rebalanceFailures = 0
@@ -471,7 +523,7 @@ export class MakerProbeV3 {
   channels(): string[] {
     const syms = new Set<string>([this.hedge.symbol])
     for (const p of this.pairs) [p.symbol, p.baseLeg, p.quoteLeg].forEach((s) => syms.add(s))
-    return [...[...syms].map((s) => mexcBookTickerChannel(s)), ...this.pairs.map((p) => mexcDealsChannel(p.symbol))]
+    return [...[...syms].map((s) => mexcBookTickerChannel(s, this.cfg.feedInterval)), ...this.pairs.map((p) => mexcDealsChannel(p.symbol, this.cfg.feedInterval))]
   }
 
   /* ---------- market data ---------- */
@@ -480,6 +532,7 @@ export class MakerProbeV3 {
     if (!(top.bid > 0 && top.ask > top.bid)) return
     const t = this.d.now()
     this.tops.set(symbol, { top, t })
+    if (symbol === this.hedge.symbol) this.onHedgeMid(mid(top), t)
     for (const p of this.pairs) {
       if (p.symbol !== symbol && p.baseLeg !== symbol && p.quoteLeg !== symbol) continue
       const fair = this.currentFair(p)
@@ -517,6 +570,60 @@ export class MakerProbeV3 {
     this.privateUp = up
     this.d.log(`private stream ${up ? 'up' : 'DOWN'}: ${reason}`)
     if (!up) this.cancelAllQuotes('private stream down')
+  }
+
+  /** v3.2: momentum guard and calm/normal regime, driven by every XRPUSDT top-of-book update. */
+  private onHedgeMid(m: number, t: number): void {
+    const keep = Math.max(this.cfg.guardWindowMs, this.cfg.calmWindowMs) + 1_000
+    this.hedgeMids.push({ t, mid: m })
+    while (this.hedgeMids.length > 2 && this.hedgeMids[0]!.t < t - keep) this.hedgeMids.shift()
+
+    // Guard: compare with the mid one window ago (the latest sample at or before t − window).
+    if (this.cfg.guardMoveBps > 0) {
+      let ref: number | null = null
+      for (const x of this.hedgeMids) {
+        if (x.t > t - this.cfg.guardWindowMs) break
+        ref = x.mid
+      }
+      if (ref !== null) {
+        const moveBps = ((m - ref) / ref) * 1e4
+        const side: Side | null = moveBps <= -this.cfg.guardMoveBps ? 'BUY' : moveBps >= this.cfg.guardMoveBps ? 'SELL' : null
+        if (side) {
+          const wasOff = t < this.guardUntil[side]
+          this.guardUntil[side] = t + this.cfg.guardPauseMs
+          if (!wasOff) {
+            this.guardTriggers++
+            this.d.log(`GUARD: XRP ${moveBps > 0 ? 'rising' : 'falling'} ${moveBps.toFixed(1)} bps in ${this.cfg.guardWindowMs} ms — ${side === 'BUY' ? 'bids' : 'asks'} pulled for ${this.cfg.guardPauseMs / 1000} s`)
+            this.d.event({ type: 'guard', side, moveBps })
+          }
+          for (const q of this.liveQuotes()) if (q.side === side) this.cancelQuote(q, `momentum guard (XRP ${moveBps > 0 ? 'rising' : 'falling'})`)
+        }
+      }
+    }
+
+    // Regime: calm while the mid has stayed within calmMaxRangeBps over a full calm window and no guard is active.
+    if (this.cfg.calmMarginBps > 0) {
+      const covered = this.hedgeMids[0]!.t <= t - this.cfg.calmWindowMs
+      let lo = Infinity
+      let hi = -Infinity
+      for (const x of this.hedgeMids) {
+        if (x.t < t - this.cfg.calmWindowMs) continue
+        lo = Math.min(lo, x.mid)
+        hi = Math.max(hi, x.mid)
+      }
+      const rangeBps = ((hi - lo) / lo) * 1e4
+      const guardOff = t >= this.guardUntil.BUY && t >= this.guardUntil.SELL
+      // Enter at ≤ calmMaxRangeBps over a full window; once calm, leave only above calmExitRangeBps (or on a guard).
+      const calm = guardOff && (this.regime === 'calm' ? rangeBps <= this.cfg.calmExitRangeBps : covered && rangeBps <= this.cfg.calmMaxRangeBps)
+      const next: Regime = calm ? 'calm' : 'normal'
+      if (next !== this.regime) {
+        this.regime = next
+        this.d.event({ type: 'regime', regime: next })
+        // Tight quotes are only safe while it is calm: replace them with normal ones as soon as XRP moves — and replace
+        // the wide ones with tight ones once it is calm (otherwise a resting wide quote would block calm quoting).
+        for (const q of this.liveQuotes()) if (q.regime !== next) this.cancelQuote(q, next === 'normal' ? 'XRP moving: calm quote replaced' : 'XRP calm: quote tightened')
+      }
+    }
   }
 
   /** Market spread of a quoted pair in bps (null without a top of book). */
@@ -561,7 +668,7 @@ export class MakerProbeV3 {
     for (const q of this.quotes.values()) {
       if (q.symbol !== p.symbol || q.state !== 'open') continue
       const e = edgeBps(q.side, q.price, fair)
-      if (e < this.cfg.cancelEdgeBps) this.cancelQuote(q, 'edge below threshold')
+      if (e < (q.regime === 'calm' ? this.cfg.calmCancelEdgeBps : this.cfg.cancelEdgeBps)) this.cancelQuote(q, 'edge below threshold')
       else if (e > this.cfg.tooFarEdgeBps) this.cancelQuote(q, 'too far from fair')
     }
   }
@@ -657,6 +764,7 @@ export class MakerProbeV3 {
     const fairBefore = this.fairAt(p.symbol, t - 1_000)
     const sign = f.side === 'BUY' ? 1 : -1
     const rec: QuoteFillRec = {
+      regime: q.regime,
       key,
       symbol: p.symbol,
       side: f.side,
@@ -715,6 +823,7 @@ export class MakerProbeV3 {
           hedgeSlippageBps: r.xrpUsdtMidAtFill === null ? null : ((r.side === 'BUY' ? r.xrpUsdtMidAtFill - hedgePx : hedgePx - r.xrpUsdtMidAtFill) / r.xrpUsdtMidAtFill) * 1e4,
           jump: r.fairMove1sBps !== null && r.fairMove1sBps < -5,
           raceLost: r.raceLost,
+          regime: r.regime,
         })
         this.d.event({ type: 'roundTrip', ...this.roundTrips.at(-1)! })
       }
@@ -857,6 +966,11 @@ export class MakerProbeV3 {
 
   async tick(): Promise<void> {
     const t = this.d.now()
+    // Fills can be reported up to minutes late (myTrades backup): keep 10 minutes of fair values, drop the rest.
+    for (const line of this.fairLine.values()) {
+      const cut = line.findIndex((x) => x.t >= t - 600_000)
+      if (cut > 1) line.splice(0, cut - 1)
+    }
     try {
       this.sampleExposure(t)
       for (const p of this.pairs) if (!this.fresh([p.symbol, p.baseLeg, p.quoteLeg], t)) this.cancelQuotesOf(p.symbol, 'stale market data')
@@ -1179,14 +1293,18 @@ export class MakerProbeV3 {
       const tick = 10 ** -p.priceDecimals
       for (const side of ['BUY', 'SELL'] as const) {
         const key = `${p.symbol}|${side}`
+        if (t < this.guardUntil[side]) continue // v3.2 momentum guard: this side is pulled for now
         if (this.liveQuotes().some((q) => q.symbol === p.symbol && q.side === side)) continue
+        const regime = this.regime
+        const margin = regime === 'calm' ? this.cfg.calmMarginBps : this.cfg.marginBps
+        const minEdge = regime === 'calm' ? this.cfg.calmCancelEdgeBps : this.cfg.cancelEdgeBps
         if (t - (this.lastPlace.get(key) ?? Number.NEGATIVE_INFINITY) < this.cfg.placeThrottleMs || t < (this.backoffUntil.get(key) ?? 0)) continue
         const price =
           side === 'BUY'
-            ? floorTo(Math.min(fair * (1 - this.cfg.marginBps / 1e4), thin.ask - tick), p.priceDecimals)
-            : ceilTo(Math.max(fair * (1 + this.cfg.marginBps / 1e4), thin.bid + tick), p.priceDecimals)
+            ? floorTo(Math.min(fair * (1 - margin / 1e4), thin.ask - tick), p.priceDecimals)
+            : ceilTo(Math.max(fair * (1 + margin / 1e4), thin.bid + tick), p.priceDecimals)
         const qty = floorTo(this.cfg.orderUsd / qUsd / price, p.qtyDecimals)
-        if (qty <= 0 || price * qty < p.minNotional || edgeBps(side, price, fair) < this.cfg.cancelEdgeBps) continue
+        if (qty <= 0 || price * qty < p.minNotional || edgeBps(side, price, fair) < minEdge) continue
         if (this.d.ex) {
           // BUY needs quote currency, SELL needs XRP — minus what quotes in flight may already have taken.
           const asset = side === 'BUY' ? p.quote : p.base
@@ -1197,13 +1315,13 @@ export class MakerProbeV3 {
             continue
           }
         }
-        this.placeQuote(p, side, price, qty, fair, t)
+        this.placeQuote(p, side, price, qty, fair, t, regime)
       }
     }
   }
 
-  private placeQuote(p: V2Pair, side: Side, price: number, qty: number, fair: number, t: number): void {
-    const q: Quote = { clientOrderId: `probe3q${Date.now().toString(36)}${(this.seq++).toString(36)}`, symbol: p.symbol, side, price, qty, placedAt: t, state: 'placing' }
+  private placeQuote(p: V2Pair, side: Side, price: number, qty: number, fair: number, t: number, regime: Regime): void {
+    const q: Quote = { clientOrderId: `probe3q${Date.now().toString(36)}${(this.seq++).toString(36)}`, symbol: p.symbol, side, price, qty, placedAt: t, state: 'placing', regime }
     this.quotes.set(q.clientOrderId, q)
     this.lastPlace.set(`${p.symbol}|${side}`, t)
     const req = { symbol: p.symbol, side, price: price.toFixed(p.priceDecimals), quantity: qty.toFixed(p.qtyDecimals), clientOrderId: q.clientOrderId }
@@ -1351,6 +1469,13 @@ export class MakerProbeV3 {
           disabled: this.rebalanceDisabled,
         },
         roundTripPnlAfterRebalanceUsd: totalRtPnl - this.rebalances.reduce((s, r) => s + r.estCostUsd, 0),
+        guardTriggers: this.guardTriggers,
+        byRegime: Object.fromEntries(
+          (['calm', 'normal'] as const).map((g) => {
+            const r = rts.filter((x) => x.regime === g)
+            return [g, { roundTrips: r.length, meanPnlBps: mean(r.map((x) => x.pnlBps)), raceLost: r.filter((x) => x.raceLost).length }]
+          }),
+        ),
         cancelLatencyMs: lat.length ? { p50: lat[lat.length >> 1]!, p90: lat[Math.floor(0.9 * (lat.length - 1))]!, max: lat.at(-1)! } : null,
       },
       perPair,
@@ -1395,6 +1520,8 @@ export class MakerProbeV3 {
         }
       }),
       exposure: { xrp: this.exposureXrp, usd: Math.abs(this.exposureXrp) * (this.hedgeMid() ?? 0), maxUsd: this.maxExposureUsdSeen, blocked: this.exposureBlocked },
+      regime: this.regime,
+      guard: { bidsOffMs: Math.max(0, this.guardUntil.BUY - this.d.now()), asksOffMs: Math.max(0, this.guardUntil.SELL - this.d.now()), triggers: this.guardTriggers },
       balances: Object.fromEntries(Object.entries(this.balances?.free ?? {}).filter(([a]) => assets.has(a))),
       totals: {
         quoteFills: t.quoteFills,
@@ -1423,7 +1550,7 @@ export class MakerProbeV3 {
       `STATUS ${hms} | fills ${t.quoteFills} round trips ${t.roundTrips} | P&L $${t.realizedUsd.toFixed(4)} (mean ${fmtS(t.meanPnlBps)} bps/rt) | ` +
       `edge@fill ${fmtS(t.meanEdgeAtFillBps)} | hedge p50 ${t.hedgeDelayMs.p50 ?? 'n/a'} ms slip ${fmtS(t.meanHedgeSlippageBps)} | ` +
       `exposure ${t.exposureXrp.toFixed(3)} XRP (max $${t.maxExposureUsd.toFixed(2)}) | jump ${t.fillsAfterJump} race ${t.fillsRaceLost} | ` +
-      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''}`
+      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''} | ${this.regime} | guard ${this.guardTriggers}`
     )
   }
 }
@@ -1478,6 +1605,8 @@ async function main(): Promise<void> {
       'margin-bps': { type: 'string' },
       'cancel-edge-bps': { type: 'string' },
       'min-spread-bps': { type: 'string' },
+      'calm-margin-bps': { type: 'string' },
+      'guard-bps': { type: 'string' },
       'no-rebalance': { type: 'boolean' },
       'round-trips': { type: 'string' },
       'no-dashboard': { type: 'boolean' },
@@ -1491,6 +1620,8 @@ async function main(): Promise<void> {
     marginBps: values['margin-bps'] ? Number(values['margin-bps']) : DEFAULT_V3.marginBps,
     cancelEdgeBps: values['cancel-edge-bps'] ? Number(values['cancel-edge-bps']) : DEFAULT_V3.cancelEdgeBps,
     minMarketSpreadBps: values['min-spread-bps'] !== undefined ? Number(values['min-spread-bps']) : DEFAULT_V3.minMarketSpreadBps,
+    calmMarginBps: values['calm-margin-bps'] !== undefined ? Number(values['calm-margin-bps']) : DEFAULT_V3.calmMarginBps,
+    guardMoveBps: values['guard-bps'] !== undefined ? Number(values['guard-bps']) : DEFAULT_V3.guardMoveBps,
     rebalance: values['no-rebalance'] !== true,
     targetRoundTrips: values['round-trips'] ? Number(values['round-trips']) : DEFAULT_V3.targetRoundTrips,
   }
@@ -1535,6 +1666,7 @@ async function main(): Promise<void> {
     ex = mexcV3Exchange(fetch, signed)
   }
   // Our own two quotes form a spread of ≈ 2 × margin when they are the touch; below the minimum the rule would pause us.
+  // (Tighter calm quotes are covered by the rule's exception for a spread formed by our own quote.)
   if (cfg.minMarketSpreadBps > 0 && cfg.minMarketSpreadBps >= 2 * cfg.marginBps) {
     throw new Error(`--min-spread-bps ${cfg.minMarketSpreadBps} must be below 2 × margin (${2 * cfg.marginBps} bps), or our own quotes would pause quoting`)
   }
@@ -1633,6 +1765,11 @@ async function main(): Promise<void> {
     cfg.rebalance
       ? `rebalancing ON: USD1/USDC < $${cfg.rebalanceLowUsd} -> $${cfg.rebalanceTargetUsd}, USDT < $${cfg.usdtLowUsd} -> $${cfg.usdtTargetUsd} via ${Object.values(REBALANCE_SYMBOLS).join('/')} (MARKET, <= $${cfg.rebalanceMaxOrderUsd}/order, <= $${cfg.rebalanceMaxTotalUsd}/run)`
       : 'rebalancing OFF (--no-rebalance)',
+  )
+  log(
+    `v3.2: ${cfg.feedInterval} prices; normal quotes ${cfg.marginBps} bps (cancel < ${cfg.cancelEdgeBps}); ` +
+      (cfg.calmMarginBps > 0 ? `calm quotes ${cfg.calmMarginBps} bps (cancel < ${cfg.calmCancelEdgeBps}) while XRPUSDT moves ≤ ${cfg.calmMaxRangeBps} bps in ${cfg.calmWindowMs / 1000} s; ` : 'calm quoting off; ') +
+      (cfg.guardMoveBps > 0 ? `momentum guard ≥ ${cfg.guardMoveBps} bps in ${cfg.guardWindowMs / 1000} s pulls that side ${cfg.guardPauseMs / 1000} s` : 'momentum guard off'),
   )
   log(cfg.minMarketSpreadBps > 0 ? `spread rule (v3.1): a pair is quoted only while its market spread is ≥ ${cfg.minMarketSpreadBps} bps` : 'spread rule off (--min-spread-bps 0)')
   log(`clock offset vs MEXC ${serverOffsetMs.toFixed(0)} ms (rtt ${rttMs.toFixed(0)} ms)`)
