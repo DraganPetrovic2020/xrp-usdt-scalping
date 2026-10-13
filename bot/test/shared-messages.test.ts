@@ -112,3 +112,25 @@ describe('probe v3 events', () => {
     expect(ServerEventSchema.safeParse(bad).success).toBe(false)
   })
 })
+
+describe('bot service protocol', () => {
+  it('start carries a mode and bounded hours / round trips', () => {
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper' }).success).toBe(true)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'live', hours: 4, roundTrips: 30 }).success).toBe(true)
+    expect(CommandSchema.safeParse({ cmd: 'start' }).success).toBe(false)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', hours: 25 }).success).toBe(false)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', roundTrips: 1.5 }).success).toBe(false)
+  })
+
+  it('round-trips a service event', () => {
+    const ev = {
+      type: 'service',
+      state: 'running',
+      allowLive: false,
+      commandsEnabled: true,
+      run: { mode: 'paper', hours: 4, roundTrips: 30, startedAt: 1, pid: 1234, adopted: false },
+      lastRun: { mode: 'paper', startedAt: 0, endedAt: 1, exitCode: 0, verdict: 'paper run (no verdict)', error: null },
+    } as const
+    expect(ServerEventSchema.parse(JSON.parse(JSON.stringify(ev)))).toEqual(ev)
+  })
+})

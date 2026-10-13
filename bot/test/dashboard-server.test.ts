@@ -122,7 +122,7 @@ describe('dashboard server', () => {
       fetch(`${base}/bot/command`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: auth } : {}) }, body: JSON.stringify(body) })
     expect((await post({ cmd: 'stop' })).status).toBe(401)
     expect((await post({ cmd: 'stop' }, 'Bearer nope')).status).toBe(401)
-    const start2 = await post({ cmd: 'start' }, 'Bearer s3cret')
+    const start2 = await post({ cmd: 'start', mode: 'paper' }, 'Bearer s3cret')
     expect(start2.status).toBe(400)
     expect(await start2.json()).toMatchObject({ ok: false, error: expect.stringMatching(/not supported/) })
     expect(stops).toBe(0)

@@ -282,6 +282,40 @@ export const ProbeHistoryEventSchema = z.object({
   logs: z.array(LogEventSchema),
 })
 
+/* ---------------- Bot service (starts / stops probe runs) ---------------- */
+
+export const ServiceRunSchema = z.object({
+  mode: ModeSchema,
+  hours: z.number(),
+  roundTrips: z.number().int(),
+  startedAt: z.number().int(),
+  /** null when the run was found already running after a service restart (adopted). */
+  pid: z.number().int().nullable(),
+  adopted: z.boolean(),
+})
+
+export const ServiceLastRunSchema = z.object({
+  mode: ModeSchema,
+  startedAt: z.number().int(),
+  endedAt: z.number().int(),
+  exitCode: z.number().int().nullable(),
+  verdict: z.string().nullable(),
+  /** Last error output when the run failed. */
+  error: z.string().nullable(),
+})
+
+/** State of the always-on bot service. Sent on connect and whenever it changes (and every few seconds). */
+export const ServiceEventSchema = z.object({
+  type: z.literal('service'),
+  state: z.enum(['idle', 'starting', 'running', 'stopping']),
+  /** ALLOW_LIVE=true in bot/.env: live starts are permitted. */
+  allowLive: z.boolean(),
+  /** A BOT_CONTROL_TOKEN is configured: start/stop commands are accepted. */
+  commandsEnabled: z.boolean(),
+  run: ServiceRunSchema.nullable(),
+  lastRun: ServiceLastRunSchema.nullable(),
+})
+
 export const ServerEventSchema = z.discriminatedUnion('type', [
   HelloEventSchema,
   SnapshotEventSchema,
@@ -295,6 +329,7 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
   RoundTripEventSchema,
   OwnFillEventSchema,
   ProbeHistoryEventSchema,
+  ServiceEventSchema,
 ])
 
 export type HelloEvent = z.infer<typeof HelloEventSchema>
@@ -311,13 +346,25 @@ export type ProbeSnapshotEvent = z.infer<typeof ProbeSnapshotEventSchema>
 export type RoundTripEvent = z.infer<typeof RoundTripEventSchema>
 export type OwnFillEvent = z.infer<typeof OwnFillEventSchema>
 export type ProbeHistoryEvent = z.infer<typeof ProbeHistoryEventSchema>
+export type ServiceRun = z.infer<typeof ServiceRunSchema>
+export type ServiceLastRun = z.infer<typeof ServiceLastRunSchema>
+export type ServiceEvent = z.infer<typeof ServiceEventSchema>
 export type ServerEvent = z.infer<typeof ServerEventSchema>
 export type ServerEventType = ServerEvent['type']
 
 /* ---------------- UI → server commands ---------------- */
 
 export const CommandSchema = z.discriminatedUnion('cmd', [
-  z.object({ cmd: z.literal('start') }),
+  /**
+   * Start a probe run (bot service only). Live needs ALLOW_LIVE=true in bot/.env. Bounded: ≤ 24 h, ≤ 1000 round trips
+   * (0 = no target, run the full duration).
+   */
+  z.object({
+    cmd: z.literal('start'),
+    mode: ModeSchema,
+    hours: z.number().positive().max(24).optional(),
+    roundTrips: z.number().int().min(0).max(1000).optional(),
+  }),
   z.object({ cmd: z.literal('stop') }),
   /** Rejected while a position is open, or when switching to live without ALLOW_LIVE=true. */
   z.object({ cmd: z.literal('setMode'), mode: ModeSchema }),

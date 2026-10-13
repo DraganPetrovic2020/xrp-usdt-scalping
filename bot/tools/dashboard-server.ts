@@ -232,15 +232,15 @@ function push<T>(arr: T[], x: T, max: number): void {
   if (arr.length > max) arr.splice(0, arr.length - max)
 }
 
-const sse = (ev: ServerEvent) => `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`
-const fail = (error: string): CommandResult => ({ ok: false, error })
+export const sse = (ev: ServerEvent) => `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`
+export const fail = (error: string): CommandResult => ({ ok: false, error })
 
-function json(res: ServerResponse, status: number, body: unknown): void {
+export function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify(body))
 }
 
-function tokenMatches(header: string | undefined, token: string): boolean {
+export function tokenMatches(header: string | undefined, token: string): boolean {
   const m = /^Bearer (.+)$/.exec(header ?? '')
   if (!m) return false
   const a = Buffer.from(m[1]!)
@@ -248,7 +248,7 @@ function tokenMatches(header: string | undefined, token: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-function readBody(req: IncomingMessage, limit = 4_096): Promise<string> {
+export function readBody(req: IncomingMessage, limit = 4_096): Promise<string> {
   return new Promise((resolve, reject) => {
     let s = ''
     req.setEncoding('utf8')
