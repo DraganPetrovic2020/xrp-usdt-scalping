@@ -53,6 +53,19 @@ function RunControls() {
   const [hours, setHours] = useState(4)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  /** In-page confirmation (browser pop-ups can be silently blocked, which would swallow the click). */
+  const [confirming, setConfirming] = useState<'start' | 'stop' | null>(null)
+  const [typed, setTyped] = useState('')
+
+  // A pending confirmation expires, so a stray second click much later does nothing.
+  useEffect(() => {
+    if (!confirming) return
+    const id = setTimeout(() => setConfirming(null), 15_000)
+    return () => clearTimeout(id)
+  }, [confirming])
+  // Clear the "sent" notice once the service has moved on.
+  useEffect(() => setNotice(null), [service?.state])
 
   const connected = link === 'open' || link === 'stale'
   if (!connected || !service) return null
@@ -60,30 +73,24 @@ function RunControls() {
   const valid = Number.isInteger(roundTrips) && roundTrips >= 0 && roundTrips <= 1000 && hours > 0 && hours <= 24
   const canCommand = service.commandsEnabled
 
-  const run = async (fn: () => ReturnType<typeof sendStop>) => {
+  const run = async (fn: () => ReturnType<typeof sendStop>, sent: string) => {
     setBusy(true)
     setError(null)
+    setConfirming(null)
+    setTyped('')
     const r = await fn()
     setBusy(false)
-    if (!r.ok) setError(r.error)
-  }
-
-  const onStart = () => {
-    if (mode === 'live') {
-      const typed = window.prompt(
-        `START LIVE TRADING with real money on MEXC?\n\n${roundTrips > 0 ? `Until ${roundTrips} round trips, ` : ''}at most ${hours} h, $2 quotes.\n\nType LIVE to confirm:`,
-      )
-      if (typed !== 'LIVE') return
-    } else if (!window.confirm(`Start a PAPER run (no real orders)?${roundTrips > 0 ? ` Until ${roundTrips} round trips,` : ''} at most ${hours} h.`)) return
-    void run(() => sendStart(mode, hours, roundTrips))
-  }
-
-  const onStop = () => {
-    if (!window.confirm('Stop the run? It will cancel all quotes, flatten any exposure and finish.')) return
-    void run(sendStop)
+    if (r.ok) setNotice(sent)
+    else setError(r.error)
   }
 
   const disabledReason = !canCommand ? 'Set the same BOT_CONTROL_TOKEN in bot/.env and .env.local to enable Start/Stop' : null
+  const cancelBtn = (
+    <button type="button" onClick={() => (setConfirming(null), setTyped(''))} className="rounded-md px-3 py-2 text-xs font-bold text-[#7d8590] hover:text-[#e6edf3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]">
+      Cancel
+    </button>
+  )
+  const big = 'flex items-center gap-2 rounded-md px-4 py-2 text-sm font-bold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] disabled:cursor-not-allowed disabled:bg-[#21262d] disabled:text-[#7d8590]'
 
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -92,56 +99,98 @@ function RunControls() {
           {error}
         </span>
       )}
+      {notice && !error && (
+        <span role="status" className="max-w-90 text-xs text-[#26a69a]">
+          {notice}
+        </span>
+      )}
       {disabledReason && <span className="max-w-75 text-[11px] text-[#d29922]">{disabledReason}</span>}
 
       {service.state === 'idle' ? (
-        <>
-          <div role="radiogroup" aria-label="Mode" className="flex gap-1 rounded-md border border-[#21262d] p-0.5">
-            {(['paper', 'live'] as const).map((m) => {
-              const blocked = m === 'live' && !service.allowLive
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === m}
-                  disabled={blocked}
-                  title={blocked ? 'Live is disabled: set ALLOW_LIVE=true in bot/.env and restart the service' : undefined}
-                  onClick={() => setMode(m)}
-                  className={cn(
-                    'rounded px-2.5 py-1 font-mono text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40',
-                    mode === m ? (m === 'live' ? 'bg-[#da3633] text-white' : 'bg-[#58a6ff] text-[#0d1117]') : 'text-[#7d8590] hover:text-[#e6edf3]',
-                  )}
-                >
-                  {m.toUpperCase()}
-                </button>
-              )
-            })}
-          </div>
-          <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={1000} step={1} />
-          <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={24} step={0.5} />
-          <button
-            type="button"
-            onClick={onStart}
-            disabled={busy || !valid || !canCommand}
-            className={cn(
-              'flex items-center gap-2 rounded-md px-4 py-2 text-sm font-bold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] disabled:cursor-not-allowed disabled:bg-[#21262d] disabled:text-[#7d8590]',
-              mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]',
+        confirming === 'start' ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#21262d] px-2 py-1" role="group" aria-label="Confirm start">
+            <span className={cn('max-w-80 text-xs', mode === 'live' ? 'font-bold text-[#f85149]' : 'text-[#e6edf3]')}>
+              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {roundTrips > 0 ? `Until ${roundTrips} round trips, ` : ''}at most {hours} h.
+            </span>
+            {mode === 'live' && (
+              <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
+                type LIVE
+                <input
+                  autoFocus
+                  value={typed}
+                  onChange={(e) => setTyped(e.target.value)}
+                  aria-label="Type LIVE to confirm"
+                  className="w-16 rounded border border-[#da3633] bg-[#0d1117] px-1.5 py-1 text-[#e6edf3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f85149]"
+                />
+              </label>
             )}
-          >
-            <Play className="size-4" aria-hidden="true" />
-            {busy ? 'STARTING…' : mode === 'live' ? 'START LIVE' : 'START PAPER'}
+            <button
+              type="button"
+              onClick={() => void run(() => sendStart(mode, hours, roundTrips), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
+              disabled={busy || (mode === 'live' && typed !== 'LIVE')}
+              autoFocus={mode !== 'live'}
+              className={cn(big, mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]')}
+            >
+              <Play className="size-4" aria-hidden="true" />
+              {mode === 'live' ? 'CONFIRM START LIVE' : 'CONFIRM START PAPER'}
+            </button>
+            {cancelBtn}
+          </div>
+        ) : (
+          <>
+            <div role="radiogroup" aria-label="Mode" className="flex gap-1 rounded-md border border-[#21262d] p-0.5">
+              {(['paper', 'live'] as const).map((m) => {
+                const blocked = m === 'live' && !service.allowLive
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === m}
+                    disabled={blocked}
+                    title={blocked ? 'Live is disabled: set ALLOW_LIVE=true in bot/.env and restart the service' : undefined}
+                    onClick={() => setMode(m)}
+                    className={cn(
+                      'rounded px-2.5 py-1 font-mono text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40',
+                      mode === m ? (m === 'live' ? 'bg-[#da3633] text-white' : 'bg-[#58a6ff] text-[#0d1117]') : 'text-[#7d8590] hover:text-[#e6edf3]',
+                    )}
+                  >
+                    {m.toUpperCase()}
+                  </button>
+                )
+              })}
+            </div>
+            <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={1000} step={1} />
+            <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={24} step={0.5} />
+            <button
+              type="button"
+              onClick={() => (setError(null), setConfirming('start'))}
+              disabled={busy || !valid || !canCommand}
+              className={cn(big, mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]')}
+            >
+              <Play className="size-4" aria-hidden="true" />
+              {busy ? 'STARTING…' : mode === 'live' ? 'START LIVE' : 'START PAPER'}
+            </button>
+          </>
+        )
+      ) : confirming === 'stop' && service.state !== 'stopping' ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#da3633]/60 px-2 py-1" role="group" aria-label="Confirm stop">
+          <span className="max-w-72 text-xs text-[#e6edf3]">Stop the run? It cancels all quotes, flattens any exposure and finishes.</span>
+          <button type="button" autoFocus onClick={() => void run(sendStop, 'Stop sent — the bot is cancelling its quotes and flattening…')} disabled={busy} className={cn(big, 'bg-[#da3633] hover:bg-[#f85149]')}>
+            <Power className="size-4" aria-hidden="true" />
+            CONFIRM STOP
           </button>
-        </>
+          {cancelBtn}
+        </div>
       ) : (
         <button
           type="button"
-          onClick={onStop}
+          onClick={() => (setError(null), setConfirming('stop'))}
           disabled={busy || service.state === 'stopping' || !canCommand}
-          className="flex items-center gap-2 rounded-md bg-[#da3633] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#f85149] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] disabled:cursor-not-allowed disabled:bg-[#21262d] disabled:text-[#7d8590]"
+          className={cn(big, 'bg-[#da3633] hover:bg-[#f85149]')}
         >
           <Power className="size-4" aria-hidden="true" />
-          {service.state === 'stopping' ? 'STOPPING…' : 'STOP'}
+          {service.state === 'stopping' || busy ? 'STOPPING…' : 'STOP'}
         </button>
       )}
     </div>
