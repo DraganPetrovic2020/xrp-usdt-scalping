@@ -105,6 +105,7 @@ describe('bot service', () => {
     const childPort = await freePort()
     const launched: LaunchSpec[] = []
     let stopRequests = 0
+    let stopPending = false
     service = new BotService({
       port: 0,
       childPort,
@@ -116,7 +117,13 @@ describe('bot service', () => {
         runs.push(r)
         return r
       },
-      requestChildStop: () => stopRequests++,
+      requestChildStop: () => {
+        stopRequests++
+        stopPending = true
+      },
+      clearChildStop: () => {
+        stopPending = false
+      },
       log: () => {},
       retryMs: 50,
       adoptedGoneMs: 300,
@@ -125,7 +132,7 @@ describe('bot service', () => {
     const base = `http://127.0.0.1:${port}`
     const post = (body: unknown, auth = `Bearer ${TOKEN}`) =>
       fetch(`${base}/bot/command`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth }, body: JSON.stringify(body) })
-    return { base, post, launched, childPort, stops: () => stopRequests }
+    return { base, post, launched, childPort, stops: () => stopRequests, stopPending: () => stopPending }
   }
 
   it('on connect: hello and an idle service state', async () => {
@@ -163,14 +170,16 @@ describe('bot service', () => {
   })
 
   it('stop asks the run to stop (re-asking while it winds down), then the exit returns the service to idle with the result', async () => {
-    const { post, stops } = await setup()
+    const { post, stops, stopPending } = await setup()
     await post({ cmd: 'start', mode: 'paper' })
     await until(() => service!.state === 'running')
     expect((await post({ cmd: 'stop' })).status).toBe(200)
     expect(service!.state).toBe('stopping')
     expect(stops()).toBe(1)
+    expect(stopPending()).toBe(true)
     await runs[0]!.exit({ code: 0, verdict: 'paper run (no verdict)', error: null })
     expect(service!.state).toBe('idle')
+    expect(stopPending()).toBe(false) // no stale stop request left for a later run
     expect(service!.serviceEvent()).toMatchObject({ run: null, lastRun: { mode: 'paper', exitCode: 0, verdict: 'paper run (no verdict)' } })
     expect((await post({ cmd: 'stop' })).status).toBe(409)
   })
@@ -196,7 +205,7 @@ describe('bot service', () => {
     const orphan = new DashboardServer({ port: childPort, token: null, botVersion: 'child', getState: () => state(true), onStop: () => {}, log: () => {} })
     await orphan.start()
     let launches = 0
-    service = new BotService({ port: 0, childPort, token: TOKEN, allowLive: false, launch: () => (launches++, null as never), requestChildStop: () => {}, log: () => {}, retryMs: 50, adoptedGoneMs: 300 })
+    service = new BotService({ port: 0, childPort, token: TOKEN, allowLive: false, launch: () => (launches++, null as never), requestChildStop: () => {}, clearChildStop: () => {}, log: () => {}, retryMs: 50, adoptedGoneMs: 300 })
     await service.start()
     expect(service.state).toBe('running')
     expect(service.run).toMatchObject({ mode: 'live', adopted: true, pid: null })

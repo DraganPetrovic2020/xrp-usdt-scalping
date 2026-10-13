@@ -11,15 +11,15 @@
  *   - live starts need ALLOW_LIVE=true in bot/.env; every command needs the token; one run at a time;
  *   - the service never starts or resumes a run on its own — not even after a restart;
  *   - a run is a separate process (the unchanged probe, its own dashboard on SERVICE_CHILD_PORT, default 8788);
- *     stop = the probe's own clean shutdown via bot/data/STOP (re-requested every 2 s until it exits); the service
- *     never kills a run;
+ *     stop = the probe's own clean shutdown via bot/data/STOP (re-requested every 2 s until it exits, removed once it
+ *     has); the service never kills a run;
  *   - a run found already listening on the child port at service start (service restarted mid-run) is adopted:
  *     shown and stoppable, never restarted.
  *
  * Binds to 127.0.0.1 only.
  */
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
@@ -54,6 +54,8 @@ export interface ServiceOptions {
   launch: (spec: LaunchSpec) => ChildHandle
   /** Ask the running probe to stop cleanly (the STOP file). Idempotent. */
   requestChildStop: () => void
+  /** Withdraw the stop request once the run has exited, so no stale request is left for a later run. */
+  clearChildStop: () => void
   log: (msg: string) => void
   /** Retry interval for child connections (ms). */
   retryMs?: number
@@ -172,6 +174,7 @@ export class BotService {
     this.run = null
     this.child = null
     this.state = 'idle'
+    this.o.clearChildStop()
     this.broadcastService()
   }
 
@@ -395,6 +398,7 @@ async function main(): Promise<void> {
     allowLive,
     launch: (spec) => launchProbe(spec, log),
     requestChildStop: () => writeFileSync(STOP_FILE, ''),
+    clearChildStop: () => rmSync(STOP_FILE, { force: true }),
     log,
   })
   const bound = await service.start()
