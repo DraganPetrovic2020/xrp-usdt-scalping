@@ -4,7 +4,8 @@ import { useState } from 'react'
 import type { ProbeOrderEvent } from '@xrp/shared'
 import { useBot } from '@/lib/bot-store'
 import { cn } from '@/lib/utils'
-import { clock } from './ui'
+import { DataTable, type Column } from './data-table'
+import { clock, num } from './ui'
 
 const ACTION_STYLE: Record<ProbeOrderEvent['action'], string> = {
   placed: 'bg-[#58a6ff]/15 text-[#58a6ff]',
@@ -23,21 +24,38 @@ const KINDS = [
 ] as const
 type KindFilter = (typeof KINDS)[number]['id']
 
-const HEADERS = ['Time', 'Action', 'Kind', 'Pair', 'Side', 'Type', 'Price', 'Qty', 'Reason']
+const COLUMNS: Column<ProbeOrderEvent>[] = [
+  { key: 'ts', header: 'Time', sort: (o) => o.ts, cell: (o) => <span className="text-[#7d8590]">{clock(o.ts)}</span> },
+  { key: 'action', header: 'Action', sort: (o) => o.action, cell: (o) => <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase', ACTION_STYLE[o.action])}>{o.action}</span> },
+  { key: 'kind', header: 'Kind', sort: (o) => o.kind, cell: (o) => <span className="text-[#7d8590]">{o.kind}</span> },
+  { key: 'symbol', header: 'Pair', sort: (o) => o.symbol, cell: (o) => <span className="text-[#e6edf3]">{o.symbol}</span> },
+  { key: 'side', header: 'Side', sort: (o) => o.side, cell: (o) => <span className={cn('font-bold', o.side === 'BUY' ? 'text-[#26a69a]' : 'text-[#ef5350]')}>{o.side}</span> },
+  { key: 'type', header: 'Type', sort: (o) => o.orderType, cell: (o) => <span className="text-[#7d8590]">{o.orderType === 'LIMIT_MAKER' ? 'post-only' : 'market'}</span> },
+  { key: 'price', header: 'Price', sort: (o) => num(o.price), cell: (o) => <span className="tabular-nums text-[#e6edf3]">{o.price ?? '—'}</span> },
+  { key: 'qty', header: 'Qty', sort: (o) => num(o.qty), cell: (o) => <span className="tabular-nums text-[#e6edf3]">{o.qty}</span> },
+  {
+    key: 'reason',
+    header: 'Reason',
+    sort: (o) => o.reason,
+    className: 'max-w-80 truncate',
+    cell: (o) => (
+      <span className="text-[#7d8590]" title={o.reason ?? undefined}>
+        {o.reason ?? ''}
+      </span>
+    ),
+  },
+]
 
-/** Every order action of the run, newest first, with filters (cancels are most of the traffic). */
+/** Every order action of the run, with filters (cancels are most of the traffic) and sortable columns. */
 export function OrdersTable() {
   const orders = useBot((s) => s.orders)
   const [kind, setKind] = useState<KindFilter>('all')
   const [hideCancels, setHideCancels] = useState(false)
-  const rows = orders
-    .filter((o) => (kind === 'all' || o.kind === kind) && !(hideCancels && (o.action === 'cancelled' || o.action === 'closed')))
-    .slice(-300)
-    .reverse()
+  const rows = orders.filter((o) => (kind === 'all' || o.kind === kind) && !(hideCancels && (o.action === 'cancelled' || o.action === 'closed')))
   const chip = 'rounded px-2 py-0.5 font-mono text-[11px] transition hover:brightness-125'
   return (
-    <div className="flex min-h-0 flex-col">
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-[#161b22] pb-1.5">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center gap-2 pb-1.5">
         <div role="group" aria-label="Order kind" className="flex gap-1 rounded-md border border-[#21262d] p-0.5">
           {KINDS.map((k) => (
             <button key={k.id} type="button" aria-pressed={kind === k.id} onClick={() => setKind(k.id)} className={cn(chip, kind === k.id ? 'bg-[#21262d] text-[#e6edf3]' : 'text-[#7d8590]')}>
@@ -50,42 +68,13 @@ export function OrdersTable() {
           hide cancels
         </label>
       </div>
-      {rows.length === 0 ? (
-        <p className="py-6 text-center text-xs text-[#7d8590]">
-          {orders.length ? 'No orders match the filter.' : 'No order activity yet (a run started before this update does not report it).'}
-        </p>
-      ) : (
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="border-b border-[#21262d] text-[10px] uppercase tracking-wide text-[#7d8590]">
-              {HEADERS.map((h) => (
-                <th key={h} scope="col" className="px-2 py-1.5 font-medium">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="font-mono">
-            {rows.map((o, i) => (
-              <tr key={`${o.ts}-${o.clientOrderId}-${o.action}-${i}`} className="border-b border-[#21262d] last:border-b-0 hover:bg-[#21262d]/40">
-                <td className="px-2 py-1.5 text-[#7d8590]">{clock(o.ts)}</td>
-                <td className="px-2 py-1.5">
-                  <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase', ACTION_STYLE[o.action])}>{o.action}</span>
-                </td>
-                <td className="px-2 py-1.5 text-[#7d8590]">{o.kind}</td>
-                <td className="px-2 py-1.5 text-[#e6edf3]">{o.symbol}</td>
-                <td className={cn('px-2 py-1.5 font-bold', o.side === 'BUY' ? 'text-[#26a69a]' : 'text-[#ef5350]')}>{o.side}</td>
-                <td className="px-2 py-1.5 text-[#7d8590]">{o.orderType === 'LIMIT_MAKER' ? 'post-only' : 'market'}</td>
-                <td className="px-2 py-1.5 tabular-nums text-[#e6edf3]">{o.price ?? '—'}</td>
-                <td className="px-2 py-1.5 tabular-nums text-[#e6edf3]">{o.qty}</td>
-                <td className="max-w-80 truncate px-2 py-1.5 text-[#7d8590]" title={o.reason ?? undefined}>
-                  {o.reason ?? ''}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <DataTable
+        rows={rows}
+        columns={COLUMNS}
+        rowKey={(o, i) => `${o.ts}-${o.clientOrderId}-${o.action}-${i}`}
+        initialSort={{ key: 'ts', dir: 'desc' }}
+        empty={orders.length ? 'No orders match the filter.' : 'No order activity yet (a run started before this update does not report it).'}
+      />
     </div>
   )
 }

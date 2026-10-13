@@ -51,7 +51,8 @@ export function ActivityPanel({ className }: { className?: string }) {
         </div>
       }
     >
-      <div role="tabpanel" className="min-h-0 flex-1 overflow-auto">
+      {/* Each table scrolls inside itself, so its header (and the Orders filters) stay in view. */}
+      <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
         {tab === 'roundTrips' ? <RoundTripsTable /> : tab === 'fills' ? <FillsTable /> : <OrdersTable />}
       </div>
     </Panel>
