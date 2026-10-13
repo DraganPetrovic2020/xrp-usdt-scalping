@@ -164,6 +164,8 @@ export class DashboardServer {
     this.tick() // one last snapshot so dashboards see the final state
     for (const c of this.clients) c.end()
     this.clients.clear()
+    // Without this, close() waits for every open (keep-alive / streaming) connection — a finished run lingered 78 s.
+    this.server?.closeAllConnections()
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()))
   }
 

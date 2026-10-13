@@ -32,12 +32,22 @@ export function useBotStream(): void {
   }, [])
 }
 
+const COMMAND_TIMEOUT_MS = 10_000
+
 async function sendCommand(cmd: Command): Promise<CommandResult> {
   try {
-    const res = await fetch('/api/bot/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) })
+    // Never wait forever: a request stuck in the page would otherwise leave the button on STOPPING… with nothing sent.
+    const res = await fetch('/api/bot/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cmd),
+      signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
+    })
     const parsed = CommandResultSchema.safeParse(await res.json())
     return parsed.success ? parsed.data : { ok: false, error: `unexpected reply (HTTP ${res.status})` }
   } catch (err) {
+    if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError'))
+      return { ok: false, error: `No reply within ${COMMAND_TIMEOUT_MS / 1000} s. Reload the page (Ctrl+Shift+R) and try again, or create bot/data/STOP to stop the bot.` }
     return { ok: false, error: String(err) }
   }
 }

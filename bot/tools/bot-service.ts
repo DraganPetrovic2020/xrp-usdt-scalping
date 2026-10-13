@@ -118,6 +118,7 @@ export class BotService {
     this.timers.forEach((t) => clearInterval(t))
     for (const c of this.clients) c.end()
     this.clients.clear()
+    this.server?.closeAllConnections()
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()))
   }
 

@@ -30,9 +30,11 @@ export async function POST(req: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(cmd.data),
       cache: 'no-store',
+      signal: AbortSignal.timeout(8_000),
     })
-  } catch {
-    return fail('bot not running', 503)
+  } catch (err) {
+    const timedOut = err instanceof DOMException && err.name === 'TimeoutError'
+    return fail(timedOut ? 'no reply from the bot service within 8 s' : 'bot service not running', timedOut ? 504 : 503)
   }
   const result = CommandResultSchema.safeParse(await res.json().catch(() => null))
   if (!result.success) return fail(`unexpected reply from the bot (HTTP ${res.status})`, 502)
