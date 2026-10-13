@@ -9,7 +9,7 @@
  *   Stop cleanly at any time: create the file bot/data/STOP (or press Ctrl+C ONCE in a plain-node run).
  *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
  *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
- *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5] [--no-rebalance]
+ *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 5] [--cancel-edge-bps 2.5] [--min-spread-bps 8] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
@@ -18,6 +18,12 @@
  * Quoting (from v2): fair = mid(XRPUSDT) / mid(QUOTEUSDT) from the 100 ms book-ticker stream; post-only bid at
  * fair·(1−m) and ask at fair·(1+m), kept inside the spread; cancelled IMMEDIATELY when the edge vs the current fair
  * leaves [cancelEdgeBps, tooFarEdgeBps], or when data is stale / a stream is down.
+ *
+ * v3.1 spread rule: a pair is quoted only while its market spread (best ask − best bid) is ≥ minMarketSpreadBps
+ * (8 bps). Below that, someone else already quotes tighter than our margin, our quotes would sit behind them and
+ * only fill when the price runs through them — the losing kind of fill — so the pair's quotes are cancelled and
+ * quoting pauses until the spread widens again. When our own quotes are the touch the observed spread is ours
+ * (≈ 2 × margin); startup refuses settings where that could fall below the minimum and pause the bot by itself.
  *
  * Hedge: our fills arrive on the private user-data stream (spot@private.deals.v3.api.pb, listenKey; myTrades polling
  * is the backup). Net XRP exposure vs the starting inventory is hedged with a MARKET order on XRPUSDT — the ONLY
@@ -140,6 +146,8 @@ export interface V3Config {
   orderUsd: number
   marginBps: number
   cancelEdgeBps: number
+  /** v3.1: quote a pair only while its market spread is at least this (bps); 0 = always quote. */
+  minMarketSpreadBps: number
   tooFarEdgeBps: number
   placeThrottleMs: number
   staleDataMs: number
@@ -184,6 +192,7 @@ export const DEFAULT_V3: V3Config = {
   orderUsd: 2,
   marginBps: 5,
   cancelEdgeBps: 2.5,
+  minMarketSpreadBps: 8,
   tooFarEdgeBps: 15,
   placeThrottleMs: 2_000,
   staleDataMs: 3_000,
@@ -332,6 +341,8 @@ export interface DashboardState {
     fair: number | null
     bid: number | null
     ask: number | null
+    /** Why the pair is not quoted right now (v3.1 spread rule), or null. */
+    pausedReason: string | null
     quotes: { side: Side; price: number; qty: number; edgeBps: number | null; state: 'placing' | 'open' | 'cancelling' }[]
   }[]
   exposure: { xrp: number; usd: number; maxUsd: number; blocked: boolean }
@@ -410,6 +421,8 @@ export class MakerProbeV3 {
   private lastFeeGuard = Number.NEGATIVE_INFINITY
   private lastStatus: number
   private errorSince: number | null = null
+  /** Pairs currently paused by the v3.1 spread rule. */
+  private readonly spreadPaused = new Set<string>()
   private lastRebalance = Number.NEGATIVE_INFINITY
   private rebalanceBackoffUntil = 0
   private rebalanceFailures = 0
@@ -506,7 +519,45 @@ export class MakerProbeV3 {
     if (!up) this.cancelAllQuotes('private stream down')
   }
 
+  /** Market spread of a quoted pair in bps (null without a top of book). */
+  private marketSpreadBps(symbol: string): number | null {
+    const x = this.tops.get(symbol)
+    return x ? ((x.top.ask - x.top.bid) / mid(x.top)) * 1e4 : null
+  }
+
+  /** True when one of our own open quotes IS the best bid or ask: the observed spread then includes us. */
+  private weAreAtTouch(symbol: string): boolean {
+    const top = this.tops.get(symbol)?.top
+    if (!top) return false
+    const eq = (a: number, b: number) => Math.abs(a - b) < 1e-9
+    return [...this.quotes.values()].some((q) => q.symbol === symbol && q.state === 'open' && (q.side === 'BUY' ? eq(q.price, top.bid) : eq(q.price, top.ask)))
+  }
+
+  /**
+   * v3.1 spread rule: pause a pair while OTHER traders' spread is below the minimum; logs each pause / resume once.
+   * While one of our quotes is the touch we cannot see the others' price on that side (it is at most as good), so the
+   * narrowness may be our own doing — no pause on that basis (it would cancel, look wide, re-quote, and churn).
+   */
+  private spreadTooNarrow(p: V2Pair): boolean {
+    const spread = this.marketSpreadBps(p.symbol)
+    const narrow = spread !== null && spread < this.cfg.minMarketSpreadBps && !this.weAreAtTouch(p.symbol)
+    if (narrow && !this.spreadPaused.has(p.symbol)) {
+      this.spreadPaused.add(p.symbol)
+      this.d.log(`PAUSE ${p.symbol}: market spread ${spread.toFixed(1)} bps < ${this.cfg.minMarketSpreadBps} bps — quotes cancelled until it widens`)
+      this.d.event({ type: 'spreadPause', symbol: p.symbol, spreadBps: spread })
+    } else if (!narrow && spread !== null && this.spreadPaused.has(p.symbol)) {
+      this.spreadPaused.delete(p.symbol)
+      this.d.log(`RESUME ${p.symbol}: market spread ${spread.toFixed(1)} bps ≥ ${this.cfg.minMarketSpreadBps} bps`)
+      this.d.event({ type: 'spreadResume', symbol: p.symbol, spreadBps: spread })
+    }
+    return narrow
+  }
+
   private react(p: V2Pair, fair: number): void {
+    if (this.spreadTooNarrow(p)) {
+      this.cancelQuotesOf(p.symbol, 'market spread too narrow')
+      return
+    }
     for (const q of this.quotes.values()) {
       if (q.symbol !== p.symbol || q.state !== 'open') continue
       const e = edgeBps(q.side, q.price, fair)
@@ -1123,6 +1174,7 @@ export class MakerProbeV3 {
       const fair = this.currentFair(p)
       const thin = this.tops.get(p.symbol)?.top
       if (fair === null || !thin) continue
+      if (this.spreadTooNarrow(p)) continue
       const qUsd = this.quoteUsd(p)
       const tick = 10 ** -p.priceDecimals
       for (const side of ['BUY', 'SELL'] as const) {
@@ -1336,6 +1388,7 @@ export class MakerProbeV3 {
           fair,
           bid: top?.bid ?? null,
           ask: top?.ask ?? null,
+          pausedReason: this.spreadPaused.has(p.symbol) ? `market spread ${(this.marketSpreadBps(p.symbol) ?? 0).toFixed(1)} bps < ${this.cfg.minMarketSpreadBps} bps` : null,
           quotes: [...this.quotes.values()]
             .filter((q) => q.symbol === p.symbol && q.state !== 'closed')
             .map((q) => ({ side: q.side, price: q.price, qty: q.qty, edgeBps: fair === null ? null : edgeBps(q.side, q.price, fair), state: q.state as 'placing' | 'open' | 'cancelling' })),
@@ -1424,6 +1477,7 @@ async function main(): Promise<void> {
       'order-usd': { type: 'string' },
       'margin-bps': { type: 'string' },
       'cancel-edge-bps': { type: 'string' },
+      'min-spread-bps': { type: 'string' },
       'no-rebalance': { type: 'boolean' },
       'round-trips': { type: 'string' },
       'no-dashboard': { type: 'boolean' },
@@ -1436,6 +1490,7 @@ async function main(): Promise<void> {
     orderUsd: values['order-usd'] ? Math.min(Number(values['order-usd']), 3) : DEFAULT_V3.orderUsd,
     marginBps: values['margin-bps'] ? Number(values['margin-bps']) : DEFAULT_V3.marginBps,
     cancelEdgeBps: values['cancel-edge-bps'] ? Number(values['cancel-edge-bps']) : DEFAULT_V3.cancelEdgeBps,
+    minMarketSpreadBps: values['min-spread-bps'] !== undefined ? Number(values['min-spread-bps']) : DEFAULT_V3.minMarketSpreadBps,
     rebalance: values['no-rebalance'] !== true,
     targetRoundTrips: values['round-trips'] ? Number(values['round-trips']) : DEFAULT_V3.targetRoundTrips,
   }
@@ -1478,6 +1533,10 @@ async function main(): Promise<void> {
     if (!apiKey || !apiSecret) throw new Error('--live requires MEXC_API_KEY and MEXC_API_SECRET in bot/.env')
     signed = new SignedClient({ apiKey, apiSecret, timeOffsetMs: serverOffsetMs })
     ex = mexcV3Exchange(fetch, signed)
+  }
+  // Our own two quotes form a spread of ≈ 2 × margin when they are the touch; below the minimum the rule would pause us.
+  if (cfg.minMarketSpreadBps > 0 && cfg.minMarketSpreadBps >= 2 * cfg.marginBps) {
+    throw new Error(`--min-spread-bps ${cfg.minMarketSpreadBps} must be below 2 × margin (${2 * cfg.marginBps} bps), or our own quotes would pause quoting`)
   }
   const engine = new MakerProbeV3(cfg, pairs, hedge, { ex, marketPublic: mexcExchange(fetch, null), now: Date.now, log, event, serverOffsetMs })
 
@@ -1575,6 +1634,7 @@ async function main(): Promise<void> {
       ? `rebalancing ON: USD1/USDC < $${cfg.rebalanceLowUsd} -> $${cfg.rebalanceTargetUsd}, USDT < $${cfg.usdtLowUsd} -> $${cfg.usdtTargetUsd} via ${Object.values(REBALANCE_SYMBOLS).join('/')} (MARKET, <= $${cfg.rebalanceMaxOrderUsd}/order, <= $${cfg.rebalanceMaxTotalUsd}/run)`
       : 'rebalancing OFF (--no-rebalance)',
   )
+  log(cfg.minMarketSpreadBps > 0 ? `spread rule (v3.1): a pair is quoted only while its market spread is ≥ ${cfg.minMarketSpreadBps} bps` : 'spread rule off (--min-spread-bps 0)')
   log(`clock offset vs MEXC ${serverOffsetMs.toFixed(0)} ms (rtt ${rttMs.toFixed(0)} ms)`)
   log(`to stop cleanly: create ${STOP_FILE} (or press Ctrl+C once when run with plain node)`)
   try {

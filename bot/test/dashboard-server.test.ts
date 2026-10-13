@@ -22,6 +22,7 @@ const STATE: DashboardState = {
       fair: 1.360901234,
       bid: 1.359,
       ask: 1.364,
+      pausedReason: null,
       quotes: [{ side: 'BUY', price: 1.3602, qty: 1.47, edgeBps: 5.1499, state: 'open' }],
     },
   ],

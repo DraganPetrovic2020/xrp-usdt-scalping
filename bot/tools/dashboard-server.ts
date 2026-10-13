@@ -56,6 +56,7 @@ export function toProbeEvent(st: DashboardState, seq: number): ProbeSnapshotEven
       fair: dsN(p.fair, p.priceDecimals + 2),
       bid: dsN(p.bid, p.priceDecimals),
       ask: dsN(p.ask, p.priceDecimals),
+      pausedReason: p.pausedReason,
       quotes: p.quotes.map((q) => ({ side: q.side, price: ds(q.price, p.priceDecimals), qty: ds(q.qty, p.qtyDecimals), edgeBps: dsN(q.edgeBps, 2), state: q.state })),
     })),
     exposure: { xrp: ds(st.exposure.xrp, 4), usd: ds(st.exposure.usd, 4), maxUsd: ds(st.exposure.maxUsd, 4), blocked: st.exposure.blocked },

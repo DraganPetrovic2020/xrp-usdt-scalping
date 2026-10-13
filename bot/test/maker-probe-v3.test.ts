@@ -97,7 +97,8 @@ function setup(over: Partial<V3Config> = {}, live = true) {
   const clock = { t: 1_760_000_000_000 }
   const ex = new FakeV3()
   const logs: string[] = []
-  const engine = new MakerProbeV3({ ...DEFAULT_V3, live, ...over }, [XRPUSD1, XRPUSDC], HEDGE, {
+  // The v3.1 spread rule is off here (XRPUSDC's test spread is 4.4 bps); it has its own tests below.
+  const engine = new MakerProbeV3({ ...DEFAULT_V3, live, minMarketSpreadBps: 0, ...over }, [XRPUSD1, XRPUSDC], HEDGE, {
     ex: live ? ex : null,
     marketPublic: ex,
     now: () => clock.t,
@@ -494,5 +495,51 @@ describe('maker probe v3 - dashboard state', () => {
     expect(ServerEventSchema.parse(ev)).toEqual(ev)
     engine.requestStop('test')
     expect(engine.dashboardState()).toMatchObject({ running: false, stopReason: 'test' })
+  })
+})
+
+describe('maker probe v3.1 - spread rule', () => {
+  it('quotes only pairs whose market spread is at least 8 bps', async () => {
+    // test book: XRPUSD1 1.3689 / 1.3731 (≈ 30.6 bps), XRPUSDC 1.3698 / 1.3704 (≈ 4.4 bps)
+    const { ex, run, logs } = setup({ minMarketSpreadBps: 8 })
+    await run(3)
+    expect(new Set(ex.placed.map((p) => p.symbol))).toEqual(new Set(['XRPUSD1']))
+    expect(logs.filter((l) => l.startsWith('PAUSE XRPUSDC'))).toHaveLength(1) // logged once, not every tick
+  })
+
+  it('cancels a pair\'s quotes when its spread narrows, and resumes when it widens again', async () => {
+    const { ex, engine, run, logs } = setup({ minMarketSpreadBps: 8 })
+    await run(1)
+    const usd1 = ex.placed.filter((p) => p.symbol === 'XRPUSD1').map((p) => p.clientOrderId)
+    expect(usd1).toHaveLength(2)
+    // someone quotes XRPUSD1 tightly: 1.3709 / 1.3711 ≈ 1.5 bps
+    engine.onTop('XRPUSD1', { bid: 1.3709, ask: 1.3711 })
+    await engine.flush()
+    expect(ex.cancelled).toEqual(expect.arrayContaining(usd1))
+    expect(engine.dashboardState().pairs.find((p) => p.symbol === 'XRPUSD1')!.pausedReason).toMatch(/market spread 1\.5 bps < 8 bps/)
+    // back to wide (the run helper feeds the wide book again)
+    const before = ex.placed.length
+    await run(3)
+    expect(ex.placed.filter((p) => p.symbol === 'XRPUSD1').length).toBeGreaterThan(2)
+    expect(ex.placed.length).toBeGreaterThan(before)
+    expect(logs.some((l) => l.startsWith('RESUME XRPUSD1'))).toBe(true)
+    expect(engine.dashboardState().pairs.find((p) => p.symbol === 'XRPUSD1')!.pausedReason).toBeNull()
+  })
+
+  it('does not pause when the narrow spread is formed by our own quote (no cancel / re-quote churn)', async () => {
+    const { ex, engine, run, logs } = setup({ minMarketSpreadBps: 8 })
+    await run(1)
+    const bid = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    // our bid is now the best bid; another trader posts an ask 3 ticks above it (≈ 2.2 bps)
+    engine.onTop('XRPUSD1', { bid: Number(bid.price), ask: Number(bid.price) + 0.0003 })
+    await engine.flush()
+    expect(logs.some((l) => l.startsWith('PAUSE XRPUSD1'))).toBe(false)
+    expect(ex.cancelled).not.toContain(bid.clientOrderId)
+  })
+
+    it('0 turns the rule off', async () => {
+    const { ex, run } = setup({ minMarketSpreadBps: 0 })
+    await run(1)
+    expect(new Set(ex.placed.map((p) => p.symbol))).toEqual(new Set(['XRPUSD1', 'XRPUSDC']))
   })
 })

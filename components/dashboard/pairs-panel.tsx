@@ -32,7 +32,14 @@ function PairCard({ p }: { p: ProbePair }) {
   return (
     <div className="rounded-md border border-[#21262d] p-2.5">
       <div className="mb-2 flex items-baseline justify-between">
-        <h3 className="font-mono text-sm font-bold text-[#e6edf3]">{p.symbol}</h3>
+        <h3 className="flex items-center gap-2 font-mono text-sm font-bold text-[#e6edf3]">
+          {p.symbol}
+          {p.pausedReason && (
+            <span className="rounded-full bg-[#d29922]/20 px-2 py-0.5 text-[10px] font-semibold text-[#d29922]" title={`Not quoted: ${p.pausedReason}. Someone else quotes tighter than our margin, so our orders would only fill when the price runs through them.`}>
+              PAUSED
+            </span>
+          )}
+        </h3>
         <span className="font-mono text-[11px] text-[#7d8590]">
           fair <span className="tabular-nums text-[#58a6ff]">{fmt(p.fair, 5)}</span>
         </span>
@@ -75,6 +82,7 @@ function PairCard({ p }: { p: ProbePair }) {
       <p className="mt-1.5 font-mono text-[10px] text-[#7d8590]">
         market spread {spreadBps === null ? '—' : `${spreadBps.toFixed(1)} bps`} · quote asset {p.quoteAsset}
       </p>
+      {p.pausedReason && <p className="mt-0.5 font-mono text-[10px] text-[#d29922]">not quoting: {p.pausedReason}</p>}
     </div>
   )
 }

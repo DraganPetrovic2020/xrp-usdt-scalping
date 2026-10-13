@@ -208,6 +208,8 @@ export const ProbePairSchema = z.object({
   fair: DecimalStringSchema.nullable(),
   bid: DecimalStringSchema.nullable(),
   ask: DecimalStringSchema.nullable(),
+  /** Why the pair is not quoted right now (e.g. market spread below the minimum). Optional: older bots omit it. */
+  pausedReason: z.string().nullable().optional(),
   quotes: z.array(ProbeQuoteSchema),
 })
 
