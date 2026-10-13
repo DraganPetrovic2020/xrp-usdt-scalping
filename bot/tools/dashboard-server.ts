@@ -70,6 +70,7 @@ export function toProbeEvent(st: DashboardState, seq: number): ProbeSnapshotEven
       hedgeFailures: st.totals.hedgeFailures,
       rebalances: st.totals.rebalances,
       placements: st.totals.placements,
+      cancels: st.totals.cancels,
     },
     verdict: st.verdict,
   }

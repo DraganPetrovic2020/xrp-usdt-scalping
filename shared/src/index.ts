@@ -242,6 +242,8 @@ export const ProbeSnapshotEventSchema = z.object({
     hedgeFailures: z.number().int().nonnegative(),
     rebalances: z.number().int().nonnegative(),
     placements: z.number().int().nonnegative(),
+    /** Quotes cancelled so far (edge too thin, too far, stale data, shutdown, …). Optional: older bots omit it. */
+    cancels: z.number().int().nonnegative().optional(),
   }),
   verdict: z.string(),
 })

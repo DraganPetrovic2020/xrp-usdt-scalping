@@ -96,6 +96,7 @@ describe('probe v3 events', () => {
       hedgeFailures: 0,
       rebalances: 1,
       placements: 42,
+      cancels: 38,
     },
     verdict: 'INCOMPLETE',
   } as const
@@ -107,7 +108,12 @@ describe('probe v3 events', () => {
     for (const ev of [probe, rt, fill, hist]) expect(ServerEventSchema.parse(JSON.parse(JSON.stringify(ev)))).toEqual(ev)
   })
 
-  it('rejects a snapshot with a numeric price', () => {
+  it('accepts a snapshot from an older bot without the cancel count', () => {
+    const { cancels: _omit, ...older } = probe.totals
+    expect(ServerEventSchema.safeParse({ ...probe, totals: older }).success).toBe(true)
+  })
+
+    it('rejects a snapshot with a numeric price', () => {
     const bad = { ...probe, hedge: { symbol: 'XRPUSDT', bid: 1.3612, ask: '1.3613' } }
     expect(ServerEventSchema.safeParse(bad).success).toBe(false)
   })

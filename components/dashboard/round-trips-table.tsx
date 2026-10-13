@@ -2,16 +2,16 @@
 
 import { useBot } from '@/lib/bot-store'
 import { cn } from '@/lib/utils'
-import { clock, fmt, num, Panel, signed, tone } from './ui'
+import { clock, fmt, num, signed, tone } from './ui'
 
 const HEADERS = ['Time', 'Pair', 'Side', 'Size $', 'Edge at fill', 'Hedge slip', 'Hedge ms', 'P&L', '']
 
-export function RoundTripsTable({ className }: { className?: string }) {
+/** Completed round trips: a quote fill plus the hedge that flattened it, with the result. */
+export function RoundTripsTable() {
   const roundTrips = useBot((s) => s.roundTrips)
   const rows = [...roundTrips].reverse().slice(0, 100)
   return (
-    <Panel title={`Round trips (${roundTrips.length})`} className={className}>
-      <div className="min-h-0 flex-1 overflow-auto">
+    <>
         {rows.length === 0 ? (
           <p className="py-6 text-center text-xs text-[#7d8590]">No round trips yet.</p>
         ) : (
@@ -49,7 +49,6 @@ export function RoundTripsTable({ className }: { className?: string }) {
             </tbody>
           </table>
         )}
-      </div>
-    </Panel>
+    </>
   )
 }

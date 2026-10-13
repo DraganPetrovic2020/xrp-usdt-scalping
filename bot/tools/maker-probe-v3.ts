@@ -347,6 +347,7 @@ export interface DashboardState {
     hedgeFailures: number
     rebalances: number
     placements: number
+    cancels: number
   }
   verdict: string
 }
@@ -1353,6 +1354,7 @@ export class MakerProbeV3 {
         hedgeFailures: t.hedgeFailures,
         rebalances: t.rebalance.conversions,
         placements: t.placements,
+        cancels: Object.values(t.cancels as Record<string, number>).reduce((a, b) => a + b, 0),
       },
       verdict: s.verdict,
     }

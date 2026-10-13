@@ -21,7 +21,7 @@ function state(live: boolean): DashboardState {
     pairs: [],
     exposure: { xrp: 0, usd: 0, maxUsd: 0, blocked: false },
     balances: {},
-    totals: { quoteFills: 0, roundTrips: 0, realizedUsd: 0, meanPnlBps: null, meanEdgeAtFillBps: null, meanHedgeSlippageBps: null, hedgeDelayP50Ms: null, raceLost: 0, hedgeFailures: 0, rebalances: 0, placements: 0 },
+    totals: { quoteFills: 0, roundTrips: 0, realizedUsd: 0, meanPnlBps: null, meanEdgeAtFillBps: null, meanHedgeSlippageBps: null, hedgeDelayP50Ms: null, raceLost: 0, hedgeFailures: 0, rebalances: 0, placements: 0, cancels: 0 },
     verdict: '',
   }
 }

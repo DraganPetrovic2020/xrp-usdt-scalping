@@ -1,11 +1,11 @@
 'use client'
 
 import { useBotStream } from '@/lib/bot-client'
+import { ActivityPanel } from './activity-panel'
 import { LogPanel } from './log-panel'
 import { PairsPanel } from './pairs-panel'
 import { PriceChart } from './price-chart'
 import { RiskPanel } from './risk-panel'
-import { RoundTripsTable } from './round-trips-table'
 import { StatsBar } from './stats-bar'
 import { TopBar } from './top-bar'
 
@@ -23,7 +23,7 @@ export default function Dashboard() {
         </div>
       </div>
       <div className="grid grid-cols-1 gap-2 xl:h-[240px] xl:shrink-0 xl:grid-cols-[1fr_420px]">
-        <RoundTripsTable className="max-h-[320px] xl:max-h-none" />
+        <ActivityPanel className="max-h-[320px] xl:max-h-none" />
         <LogPanel className="max-h-[320px] xl:max-h-none" />
       </div>
     </main>

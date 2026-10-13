@@ -36,7 +36,9 @@ export function RiskPanel({ className }: { className?: string }) {
           <span style={{ color: t.hedgeFailures ? COLORS.red : COLORS.text }}>{t.hedgeFailures}</span>
         </Row>
         <Row label="Rebalances">{t.rebalances}</Row>
-        <Row label="Quotes placed">{t.placements}</Row>
+        <Row label="Quotes placed / cancelled">
+          {t.placements} / {t.cancels ?? '—'}
+        </Row>
       </dl>
       <h3 className="mb-1 mt-3 text-[10px] uppercase tracking-wide text-[#7d8590]">Free balances</h3>
       {balances.length === 0 ? (
