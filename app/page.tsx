@@ -1,5 +1,5 @@
-import ScalperDashboard from '@/components/scalper-dashboard'
+import Dashboard from '@/components/dashboard/dashboard'
 
 export default function Page() {
-  return <ScalperDashboard />
+  return <Dashboard />
 }

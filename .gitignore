@@ -22,3 +22,6 @@ bot/data/
 
 # Replay fixtures: only compressed frames are committable (frames.ndjson.gz)
 bot/test/fixtures/mexc-recordings/*/frames.ndjson
+
+# TypeScript incremental build info
+*.tsbuildinfo
