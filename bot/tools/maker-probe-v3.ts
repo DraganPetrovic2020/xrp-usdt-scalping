@@ -10,7 +10,8 @@
  *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
  *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
  *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
- *       [--calm-margin-bps 0 (v3.2: 3)] [--guard-bps 2 (0 = off)] [--early-warning-bps 2 (0 = off)] [--preset v3.2] [--no-rebalance]
+ *       [--calm-margin-bps 0 (v3.2: 3)] [--guard-bps 2 (0 = off)] [--early-warning-bps 2 (0 = off)] [--leader binance-spot|binance-perp]
+ *       [--preset v3.2] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
@@ -33,7 +34,8 @@
  *     which mode its quote was in.
  *
  * v3.3 (Binance early warning; defaults — `--preset v3.2` reproduces v3.2 exactly):
- *   - the Binance USDⓈ-M XRPUSDT perpetual moves ~50 ms before MEXC spot (lead-lag screen); when its mid moves
+ *   - Binance spot XRPUSDT moves ~55 ms before MEXC spot (lead-lag screen from the Tokyo VPS, where it beat the
+ *     Binance perpetual: 55 vs 48 ms, follow rate 81 %, corr 0.43; --leader binance-perp switches); when its mid moves
  *     ≥ leaderGuardBps (2) within leaderWindowMs (200 ms), the quotes on the side about to be run over are pulled at
  *     once and that side stays off for leaderPauseMs (5 s) — the v3.2 guard, triggered by the faster market;
  *   - no Binance price for > leaderStaleMs (2 s) → all quotes cancelled, no quoting until it is back;
@@ -188,6 +190,8 @@ export interface V3Config {
   leaderPauseMs: number
   /** No leader price for this long → no quoting (the warning would be blind). */
   leaderStaleMs: number
+  /** Which Binance market gives the early warning. */
+  leaderFeed: LeaderFeed
   tooFarEdgeBps: number
   placeThrottleMs: number
   staleDataMs: number
@@ -246,6 +250,7 @@ export const DEFAULT_V3: V3Config = {
   leaderWindowMs: 200,
   leaderPauseMs: 5_000,
   leaderStaleMs: 2_000,
+  leaderFeed: 'binance-spot',
   tooFarEdgeBps: 20,
   placeThrottleMs: 2_000,
   staleDataMs: 3_000,
@@ -283,6 +288,13 @@ export const DEFAULT_V3: V3Config = {
 /** Earlier versions, reproducible exactly (the Japan VPS plan's run 3A is `--preset v3.2`). */
 export const PRESETS: Record<string, Partial<V3Config>> = {
   'v3.2': { calmMarginBps: 3, leaderGuardBps: 0 },
+}
+
+/** v3.3 early-warning sources (both are real-time best bid/ask streams with the same message shape). */
+export type LeaderFeed = 'binance-spot' | 'binance-perp'
+export const LEADER_FEEDS: Record<LeaderFeed, { label: string; url: string }> = {
+  'binance-spot': { label: 'Binance spot', url: 'wss://stream.binance.com:9443/ws/xrpusdt@bookTicker' },
+  'binance-perp': { label: 'Binance perp', url: 'wss://fstream.binance.com/ws/xrpusdt@bookTicker' },
 }
 
 export const V3_PAIRS = ['XRPUSD1', 'XRPUSDC']
@@ -497,7 +509,7 @@ export class MakerProbeV3 {
   /** v3.2: a side is pulled by the momentum guard until this time. */
   private readonly guardUntil: Record<Side, number> = { BUY: 0, SELL: 0 }
   private guardTriggers = 0
-  /** v3.3: recent leader (Binance perp) mids, oldest first; when the last one arrived; warnings. */
+  /** v3.3: recent leader (Binance) mids, oldest first; when the last one arrived; warnings. */
   private readonly leaderMids: { t: number; mid: number }[] = []
   private leaderLastAt = Number.NEGATIVE_INFINITY
   private leaderStale = true
@@ -602,7 +614,7 @@ export class MakerProbeV3 {
     if (!up) this.cancelAllQuotes('private stream down')
   }
 
-  /** v3.3: a leader (Binance perp) top of book. Pulls the endangered side when the leader jumps. */
+  /** v3.3: a leader (Binance) top of book. Pulls the endangered side when the leader jumps. */
   onLeaderTop(top: BookTop): void {
     if (!(top.bid > 0 && top.ask > top.bid) || this.cfg.leaderGuardBps <= 0) return
     const t = this.d.now()
@@ -625,7 +637,7 @@ export class MakerProbeV3 {
     const dir = moveBps > 0 ? 'rising' : 'falling'
     if (!wasOff) {
       this.leaderTriggers++
-      this.d.log(`EARLY WARNING: Binance perp ${dir} ${moveBps.toFixed(1)} bps in ${this.cfg.leaderWindowMs} ms — ${side === 'BUY' ? 'bids' : 'asks'} pulled for ${this.cfg.leaderPauseMs / 1000} s`)
+      this.d.log(`EARLY WARNING: ${LEADER_FEEDS[this.cfg.leaderFeed].label} ${dir} ${moveBps.toFixed(1)} bps in ${this.cfg.leaderWindowMs} ms — ${side === 'BUY' ? 'bids' : 'asks'} pulled for ${this.cfg.leaderPauseMs / 1000} s`)
       this.d.event({ type: 'leaderGuard', side, moveBps })
     }
     for (const q of this.liveQuotes()) if (q.side === side) this.cancelQuote(q, `early warning (Binance ${dir})`)
@@ -1683,6 +1695,7 @@ async function main(): Promise<void> {
       'calm-margin-bps': { type: 'string' },
       'guard-bps': { type: 'string' },
       'early-warning-bps': { type: 'string' },
+      leader: { type: 'string' },
       preset: { type: 'string' },
       'no-rebalance': { type: 'boolean' },
       'round-trips': { type: 'string' },
@@ -1700,6 +1713,7 @@ async function main(): Promise<void> {
     calmMarginBps: values['calm-margin-bps'] !== undefined ? Number(values['calm-margin-bps']) : DEFAULT_V3.calmMarginBps,
     guardMoveBps: values['guard-bps'] !== undefined ? Number(values['guard-bps']) : DEFAULT_V3.guardMoveBps,
     leaderGuardBps: values['early-warning-bps'] !== undefined ? Number(values['early-warning-bps']) : DEFAULT_V3.leaderGuardBps,
+    leaderFeed: values.leader === undefined ? DEFAULT_V3.leaderFeed : values.leader === 'binance-perp' || values.leader === 'binance-spot' ? values.leader : (() => { throw new Error(`--leader must be binance-spot or binance-perp`) })(),
     rebalance: values['no-rebalance'] !== true,
     targetRoundTrips: values['round-trips'] ? Number(values['round-trips']) : DEFAULT_V3.targetRoundTrips,
   }
@@ -1857,7 +1871,7 @@ async function main(): Promise<void> {
   )
   log(
     cfg.leaderGuardBps > 0
-      ? `v3.3 early warning: Binance perp ≥ ${cfg.leaderGuardBps} bps in ${cfg.leaderWindowMs} ms pulls that side ${cfg.leaderPauseMs / 1000} s; no quoting without a Binance price fresher than ${cfg.leaderStaleMs / 1000} s`
+      ? `v3.3 early warning: ${LEADER_FEEDS[cfg.leaderFeed].label} ≥ ${cfg.leaderGuardBps} bps in ${cfg.leaderWindowMs} ms pulls that side ${cfg.leaderPauseMs / 1000} s; no quoting without a Binance price fresher than ${cfg.leaderStaleMs / 1000} s`
       : 'Binance early warning off',
   )
   log(cfg.minMarketSpreadBps > 0 ? `spread rule (v3.1): a pair is quoted only while its market spread is ≥ ${cfg.minMarketSpreadBps} bps` : 'spread rule off (--min-spread-bps 0)')
@@ -1870,7 +1884,7 @@ async function main(): Promise<void> {
     market.start()
     if (cfg.leaderGuardBps > 0) {
       type BT = { b?: string; a?: string }
-      leader = jsonFeed('binance-perp', 'wss://fstream.binance.com/ws/xrpusdt@bookTicker', () => {}, (m) => engine.onLeaderTop({ bid: Number((m as BT).b), ask: Number((m as BT).a) }), log)
+      leader = jsonFeed(cfg.leaderFeed, LEADER_FEEDS[cfg.leaderFeed].url, () => {}, (m) => engine.onLeaderTop({ bid: Number((m as BT).b), ask: Number((m as BT).a) }), log)
     }
     let lastSummary = Date.now()
     let lastClockSync = Date.now()

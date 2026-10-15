@@ -637,7 +637,7 @@ describe('maker probe v3.2 - faster prices, momentum guard, calm quoting', () =>
 
 describe('maker probe v3.3 - Binance early warning', () => {
   const V33 = { leaderGuardBps: 2 }
-  /** Advance `n` seconds; the leader (Binance perp) quotes at lbid/lask every 100 ms unless `leader` is false. */
+  /** Advance `n` seconds; the leader (Binance spot) quotes at lbid/lask every 100 ms unless `leader` is false. */
   const stepper = (h: ReturnType<typeof setup>) => async (n: number, lbid = 1.3714, lask = 1.3716, leader = true) => {
     for (let i = 0; i < n; i++) {
       for (let k = 0; k < 10; k++) {
@@ -651,7 +651,7 @@ describe('maker probe v3.3 - Binance early warning', () => {
   }
 
   it('v3.3 defaults: early warning on, calm quoting off; --preset v3.2 turns it back into v3.2', () => {
-    expect(DEFAULT_V3).toMatchObject({ leaderGuardBps: 2, leaderWindowMs: 200, leaderPauseMs: 5_000, leaderStaleMs: 2_000, calmMarginBps: 0 })
+    expect(DEFAULT_V3).toMatchObject({ leaderGuardBps: 2, leaderWindowMs: 200, leaderPauseMs: 5_000, leaderStaleMs: 2_000, calmMarginBps: 0, leaderFeed: 'binance-spot' })
     expect({ ...DEFAULT_V3, ...PRESETS['v3.2'] }).toMatchObject({ leaderGuardBps: 0, calmMarginBps: 3 })
   })
 
@@ -670,12 +670,12 @@ describe('maker probe v3.3 - Binance early warning', () => {
     const bids = [...h.ex.open.values()].filter((o) => o.side === 'BUY').map((o) => o.clientOrderId)
     const asks = [...h.ex.open.values()].filter((o) => o.side === 'SELL').map((o) => o.clientOrderId)
     expect(bids).toHaveLength(2)
-    // Binance perp falls 3.6 bps within 100 ms; MEXC spot has not moved
+    // Binance falls 3.6 bps within 100 ms; MEXC spot has not moved
     h.engine.onLeaderTop({ bid: 1.3709, ask: 1.3711 })
     await h.engine.flush()
     expect(h.ex.cancelled).toEqual(expect.arrayContaining(bids))
     expect(h.ex.cancelled).not.toEqual(expect.arrayContaining(asks))
-    expect(h.logs.filter((l) => l.startsWith('EARLY WARNING: Binance perp falling'))).toHaveLength(1)
+    expect(h.logs.filter((l) => l.startsWith('EARLY WARNING: Binance spot falling'))).toHaveLength(1)
     const placedBids = h.ex.placed.filter((p) => p.side === 'BUY').length
     await step(3, 1.3709, 1.3711) // still inside the 5 s pause
     expect(h.ex.placed.filter((p) => p.side === 'BUY').length).toBe(placedBids)

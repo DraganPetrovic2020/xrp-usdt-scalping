@@ -59,6 +59,20 @@
 - If all pass, continue to Phase 2.
 - **If not, stop here.** Being in Tokyo then doesn't give us the speed the strategy needs, and the honest conclusion is that this strategy can't be fixed by location.
 
+### Phase 1 result (2026-10-15, Windows Server 2016 VPS, Tokyo): **GO, by a thin margin**
+
+**Rule change, made before the decisive measurements:** the "MEXC API round trip ≤ 30 ms" line was only a stand-in for cancel speed. It measured **33.9 ms** (median of 60), so it failed. It was dropped, with the owner's agreement, **before** cancel speed and lead-lag were measured; the two real rules stayed unchanged.
+
+| Measure | Result | Rule | |
+|---|---|---|---|
+| MEXC API round trip (median) | 33.9 ms (PC: ~87 ms) | (stand-in, dropped) | — |
+| Cancel time (median of 50; p10) | **40 ms** (29 ms) | ≤ 60 ms | ✅ |
+| Binance **spot** lead (60 min): follow rate, jumps/h | 81 %, 125/h | ≥ 60 %, ≥ 20/h | ✅ |
+| Binance spot lead (median) vs cancel + 10 ms | **55 ms** vs 50 ms | ≥ | ✅ by 5 ms |
+| Binance **perpetual** lead (median) | 48 ms, follow 78 % | ≥ 50 ms | ✗ (narrowly) |
+
+**Consequence:** v3.3's early warning listens to **Binance spot** (`leaderFeed: 'binance-spot'`) instead of the perpetual, which Tokyo showed to be slightly slower; v3.3 had not run live yet. With a 55 ms median lead and a 40 ms median cancel, roughly half the warnings should land in time. Expect fewer informed fills, not none.
+
 ## Phase 2: The bot on the VPS in paper mode (2–3 hours)
 
 - Start the bot service (Phase 4) and run **paper** runs of v3.2, then v3.3, for ~1 hour each.
@@ -78,7 +92,7 @@ Funding as before: ~4.5 XRP plus ~$14.5 in USDT/USD1/USDC (the bot checks at sta
 | **3B** | **v3.3** = v3.2 + Binance early warning, calm quoting off | **The strategy fix**, on top of the location gain | Dashboard: LIVE, **Version v3.3**, Round trips 30, Max h 24 |
 
 **v3.3 (built; the default version), with these settings fixed in advance:**
-- **Binance early warning:** when the Binance USDⓈ-M perpetual's mid moves ≥ 2 bps within 200 ms, pull our quotes on the side about to be hit for 5 s.
+- **Binance early warning:** when **Binance spot** XRPUSDT's mid moves ≥ 2 bps within 200 ms, pull our quotes on the side about to be hit for 5 s (Phase 1 result: from Tokyo, Binance spot leads by 55 ms, the perpetual by 48).
 - Calm quoting off: quotes only at 10 bps, cancelled below 5.
 - Unchanged: 10 ms prices, the MEXC momentum guard, the 8 bps spread rule.
 - If the Binance feed drops, quoting pauses until it's back (no warning means no quoting).
