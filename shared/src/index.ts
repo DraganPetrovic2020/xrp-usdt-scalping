@@ -231,8 +231,7 @@ export const ProbeSnapshotEventSchema = z.object({
   hedge: z.object({ symbol: z.string(), bid: DecimalStringSchema.nullable(), ask: DecimalStringSchema.nullable() }),
   pairs: z.array(ProbePairSchema),
   exposure: z.object({ xrp: DecimalStringSchema, usd: DecimalStringSchema, maxUsd: DecimalStringSchema, blocked: z.boolean() }),
-  /** v3.2: quoting mode and momentum guard. Optional: older bots omit them. */
-  regime: z.enum(['calm', 'normal']).optional(),
+  /** Momentum guard and early warning. Optional: older bots omit them. */
   guard: z
     .object({
       bidsOffMs: z.number().int().nonnegative(),
@@ -275,8 +274,6 @@ export const RoundTripEventSchema = z.object({
   hedgeSlippageBps: DecimalStringSchema.nullable(),
   hedgeDelayMs: z.number().int(),
   raceLost: z.boolean(),
-  /** v3.2: the quote was a calm (tight) or normal (wide) one. Optional: older bots omit it. */
-  regime: z.enum(['calm', 'normal']).optional(),
 })
 
 /** One of our fills: a quote fill on a thin pair or a hedge fill on the liquid pair. */
@@ -350,8 +347,6 @@ export const ServiceRunSchema = z.object({
   /** null when the run was found already running after a service restart (adopted). */
   pid: z.number().int().nullable(),
   adopted: z.boolean(),
-  /** Strategy version of the run (optional: older services omit it). */
-  version: z.string().optional(),
 })
 
 export const ServiceLastRunSchema = z.object({
@@ -427,8 +422,6 @@ export const CommandSchema = z.discriminatedUnion('cmd', [
     mode: ModeSchema,
     hours: z.number().positive().max(24).optional(),
     roundTrips: z.number().int().min(0).max(1000).optional(),
-    /** Strategy version; omitted = the current one (v3.3). 'v3.2' reproduces v3.2 exactly. */
-    version: z.enum(['v3.3', 'v3.2']).optional(),
   }),
   z.object({ cmd: z.literal('stop') }),
   /** Rejected while a position is open, or when switching to live without ALLOW_LIVE=true. */

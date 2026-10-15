@@ -6,7 +6,7 @@ import type { V2Pair } from '../tools/maker-probe-v2.js'
 import { ServerEventSchema } from '@xrp/shared'
 import { toProbeEvent } from '../tools/dashboard-server.js'
 import { SignedClient } from '../tools/maker-probe.js'
-import { DEFAULT_V3, MakerProbeV3, mexcV3Exchange, PRESETS, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
+import { DEFAULT_V3, MakerProbeV3, mexcV3Exchange, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
 
 const XRPUSD1: V2Pair = { symbol: 'XRPUSD1', base: 'XRP', quote: 'USD1', baseLeg: 'XRPUSDT', quoteLeg: 'USD1USDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
 const XRPUSDC: V2Pair = { symbol: 'XRPUSDC', base: 'XRP', quote: 'USDC', baseLeg: 'XRPUSDT', quoteLeg: 'USDCUSDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
@@ -98,8 +98,8 @@ function setup(over: Partial<V3Config> = {}, live = true) {
   const ex = new FakeV3()
   const logs: string[] = []
   // These tests pin the v3 quoting (5 / 2.5 bps, 100 ms feed) and switch off the v3.1 spread rule (XRPUSDC's test
-  // spread is 4.4 bps) and the v3.2 guard and calm quoting; each of those has its own tests below.
-  const V3_BASE = { marginBps: 5, cancelEdgeBps: 2.5, tooFarEdgeBps: 15, minMarketSpreadBps: 0, feedInterval: '100ms' as const, guardMoveBps: 0, calmMarginBps: 0, leaderGuardBps: 0 }
+  // spread is 4.4 bps), the momentum guard and the early warning; each of those has its own tests below.
+  const V3_BASE = { marginBps: 5, cancelEdgeBps: 2.5, tooFarEdgeBps: 15, minMarketSpreadBps: 0, feedInterval: '100ms' as const, guardMoveBps: 0, leaderGuardBps: 0 }
   const engine = new MakerProbeV3({ ...DEFAULT_V3, live, ...V3_BASE, ...over }, [XRPUSD1, XRPUSDC], HEDGE, {
     ex: live ? ex : null,
     marketPublic: ex,
@@ -546,7 +546,7 @@ describe('maker probe v3.1 - spread rule', () => {
   })
 })
 
-describe('maker probe v3.2 - faster prices, momentum guard, calm quoting', () => {
+describe('maker probe - 10 ms prices and momentum guard', () => {
   /** Advance `n` seconds with XRPUSDT at bid/ask (everything else as in the default feed). */
   const stepper = (h: ReturnType<typeof setup>) => async (n: number, bid = 1.3713, ask = 1.3715) => {
     for (let i = 0; i < n; i++) {
@@ -558,8 +558,8 @@ describe('maker probe v3.2 - faster prices, momentum guard, calm quoting', () =>
   }
   const count = (h: ReturnType<typeof setup>, side: 'BUY' | 'SELL') => h.ex.placed.filter((p) => p.side === side).length
 
-  it('pre-registered v3.2 settings (calm quoting is off by default since v3.3; --preset v3.2 restores it)', () => {
-    expect({ ...DEFAULT_V3, ...PRESETS['v3.2'] }).toMatchObject({
+  it('current settings: 10 ms prices, 10 bps quotes (cancel < 5), guard 2 bps / 1 s / 5 s, spread rule 8 bps', () => {
+    expect(DEFAULT_V3).toMatchObject({
       feedInterval: '10ms',
       marginBps: 10,
       cancelEdgeBps: 5,
@@ -567,11 +567,6 @@ describe('maker probe v3.2 - faster prices, momentum guard, calm quoting', () =>
       guardMoveBps: 2,
       guardWindowMs: 1_000,
       guardPauseMs: 5_000,
-      calmMarginBps: 3,
-      calmCancelEdgeBps: 1.5,
-      calmWindowMs: 5_000,
-      calmMaxRangeBps: 1,
-      calmExitRangeBps: 2,
       minMarketSpreadBps: 8,
     })
   })
@@ -600,39 +595,6 @@ describe('maker probe v3.2 - faster prices, momentum guard, calm quoting', () =>
     expect(h.engine.summary().totals.guardTriggers).toBe(1)
   })
 
-  it('calm: after 5 s of a still XRPUSDT, wide quotes are replaced by tight ones; a move brings the wide ones back', async () => {
-    const h = setup({ marginBps: 10, cancelEdgeBps: 5, tooFarEdgeBps: 20, calmMarginBps: 3, calmCancelEdgeBps: 1.5 })
-    const step = stepper(h)
-    const usd1Bid = () => h.engine.dashboardState().pairs.find((p) => p.symbol === 'XRPUSD1')!.quotes.find((q) => q.side === 'BUY' && q.state === 'open')
-    await step(2)
-    expect(h.engine.dashboardState().regime).toBe('normal')
-    expect(usd1Bid()!.edgeBps!).toBeGreaterThan(9)
-    await step(7)
-    expect(h.engine.dashboardState().regime).toBe('calm')
-    const tight = usd1Bid()!
-    expect(tight.edgeBps!).toBeGreaterThanOrEqual(1.5)
-    expect(tight.edgeBps!).toBeLessThan(4)
-    const calmIds = [...h.ex.open.values()].map((o) => o.clientOrderId)
-    await step(1, 1.3715, 1.3717) // +1.5 bps: an XRP tick or two — still calm (hysteresis: leave only above 2 bps)
-    expect(h.engine.dashboardState().regime).toBe('calm')
-    await step(1, 1.3717, 1.3719) // +2.9 bps over the window: no longer calm (guard is off in this test)
-    expect(h.engine.dashboardState().regime).toBe('normal')
-    expect(h.ex.cancelled).toEqual(expect.arrayContaining(calmIds))
-    await step(3, 1.3717, 1.3719)
-    expect(usd1Bid()!.edgeBps!).toBeGreaterThan(9)
-  })
-
-  it('round trips record the mode of the quote that filled', async () => {
-    const h = setup({ marginBps: 10, cancelEdgeBps: 5, tooFarEdgeBps: 20, calmMarginBps: 3, calmCancelEdgeBps: 1.5 })
-    await stepper(h)(9)
-    const bid = [...h.ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
-    h.engine.onOwnFill(h.fill({ symbol: 'XRPUSD1', orderId: bid.orderId, tradeId: 'c1', side: 'BUY', price: bid.price, qty: bid.origQty }))
-    await h.engine.flush()
-    const hedge = h.ex.hedgesSent.at(-1)!
-    h.engine.onOwnFill(h.fill({ symbol: 'XRPUSDT', orderId: 'hc1', tradeId: 'hc1', clientOrderId: hedge.clientOrderId, side: 'SELL', price: 1.3713, qty: Number(hedge.quantity), isMaker: false }))
-    expect(h.engine.roundTrips.at(-1)!.regime).toBe('calm')
-    expect(h.engine.summary().totals.byRegime).toMatchObject({ calm: { roundTrips: 1 }, normal: { roundTrips: 0 } })
-  })
 })
 
 describe('maker probe v3.3 - Binance early warning', () => {
@@ -650,9 +612,8 @@ describe('maker probe v3.3 - Binance early warning', () => {
     }
   }
 
-  it('v3.3 defaults: early warning on, calm quoting off; --preset v3.2 turns it back into v3.2', () => {
-    expect(DEFAULT_V3).toMatchObject({ leaderGuardBps: 2, leaderWindowMs: 200, leaderPauseMs: 5_000, leaderStaleMs: 2_000, calmMarginBps: 0, leaderFeed: 'binance-spot' })
-    expect({ ...DEFAULT_V3, ...PRESETS['v3.2'] }).toMatchObject({ leaderGuardBps: 0, calmMarginBps: 3 })
+  it('v3.3 defaults: early warning from Binance spot, 2 bps in 200 ms, 5 s pause, stale after 2 s', () => {
+    expect(DEFAULT_V3).toMatchObject({ leaderGuardBps: 2, leaderWindowMs: 200, leaderPauseMs: 5_000, leaderStaleMs: 2_000, leaderFeed: 'binance-spot' })
   })
 
   it('does not quote until a Binance price has arrived', async () => {

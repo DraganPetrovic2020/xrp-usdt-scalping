@@ -75,7 +75,7 @@
 
 ## Phase 2: The bot on the VPS in paper mode (2–3 hours)
 
-- Start the bot service (Phase 4) and run **paper** runs of v3.2, then v3.3, for ~1 hour each.
+- Start the bot service (Phase 4) and run a **paper** run of v3.3 for ~1 hour.
 - Check the mechanics only, not profit (paper fills are optimistic):
   - both streams stay connected, with no `iteration error` storms;
   - placements and cancels per minute are sane;
@@ -86,18 +86,19 @@
 
 Funding as before: ~4.5 XRP plus ~$14.5 in USDT/USD1/USDC (the bot checks at startup). Same safety limits: loss limit −$1, exposure cap, stop on 3 hedge failures in a row, fee guard.
 
-| Run | Version | What it isolates | Settings |
-|---|---|---|---|
-| **3A** | **v3.2 unchanged** | **Location only:** same strategy as the PC run (−1.97 bps), now from Tokyo | Dashboard: LIVE, **Version v3.2**, Round trips 30, Max h 24 |
-| **3B** | **v3.3** = v3.2 + Binance early warning, calm quoting off | **The strategy fix**, on top of the location gain | Dashboard: LIVE, **Version v3.3**, Round trips 30, Max h 24 |
+| Run | What it tests | Settings |
+|---|---|---|
+| **3** | **v3.3 from Tokyo**: the faster location plus the Binance early warning | Dashboard: LIVE, Round trips 30, Max h 24 |
 
-**v3.3 (built; the default version), with these settings fixed in advance:**
+*Change (2026-10-15): the former run 3A ("v3.2 unchanged", to measure the location's effect alone) and the option to run v3.2 were removed at the owner's request. The live test is now v3.3 only, so a positive result can't be split into "location" and "early warning".*
+
+**v3.3, with these settings fixed in advance:**
 - **Binance early warning:** when **Binance spot** XRPUSDT's mid moves ≥ 2 bps within 200 ms, pull our quotes on the side about to be hit for 5 s (Phase 1 result: from Tokyo, Binance spot leads by 55 ms, the perpetual by 48).
-- Calm quoting off: quotes only at 10 bps, cancelled below 5.
+- Quotes 10 bps from fair value, cancelled below 5 (calm quoting has been removed from the code).
 - Unchanged: 10 ms prices, the MEXC momentum guard, the 8 bps spread rule.
 - If the Binance feed drops, quoting pauses until it's back (no warning means no quoting).
 
-**Verdict rule for each run (unchanged):** ≥ 30 round trips, mean result > 0 and total > 0, otherwise KILL.
+**Verdict rule (unchanged):** ≥ 30 round trips, mean result > 0 and total > 0, otherwise KILL.
 
 **Also recorded, to understand the result:**
 - share of race-lost fills;
@@ -126,9 +127,8 @@ Run them on weekdays and start around 13:00 UTC, so most of each run falls in bu
 
 | Outcome | Next step |
 |---|---|
-| 3A positive | Location alone fixes it. Run a second 3A to confirm (one positive run can be luck), then consider XRPEUR (screen: wide spread 100 % of the time) and gradually larger size. |
-| 3A negative, 3B positive | The early warning works. Confirm with a second 3B, then the same path. |
-| Both negative | The informed flow is faster than a retail setup, even in Tokyo. Stop this strategy for good; the final report gets the result. |
+| Run 3 positive | Run it again to confirm (one positive run can be luck); if that holds, consider XRPEUR (screen: wide spread 100 % of the time) and gradually larger size. |
+| Run 3 negative | The informed flow is faster than a retail setup, even in Tokyo with the early warning. Stop this strategy for good; the final report gets the result. |
 
 ## Timeline
 
@@ -136,14 +136,13 @@ Run them on weekdays and start around 13:00 UTC, so most of each run falls in bu
 |---|---|
 | 1 | Phase 0, VPS set-up, measurements 1.4 (busy + quiet), cancel-speed test 1.5 |
 | 2 | Go/no-go; I build v3.3 and the cancel-speed tool; Phase 2 paper runs |
-| 3 | Run 3A (up to 24 h) |
-| 4–5 | Run 3B (up to 24 h), decision |
+| 3–4 | Run 3 (up to 24 h), decision |
 
 ## What I build and what you do
 
 | I build | You do |
 |---|---|
 | ✅ Cancel-speed tool (1.5) | Phase 0 checks (MEXC terms for Japan) |
-| ✅ v3.3 with the Binance early warning (and its tests), and the dashboard's Version choice (v3.3 / v3.2) | Rent and set up the VPS, a VPS-only API key with IP whitelist |
+| ✅ v3.3 with the Binance early warning (and its tests) | Rent and set up the VPS, a VPS-only API key with IP whitelist |
 | Analysis of every output you send back | Run the commands, paste or copy back the results |
 | Setup notes for systemd/Task Scheduler on request | Start and stop runs from the dashboard |

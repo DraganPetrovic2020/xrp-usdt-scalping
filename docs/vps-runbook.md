@@ -108,13 +108,13 @@ Then browse to **http://localhost:3000**.
 
 ## Step 7: Phase 2, paper runs (mechanics only)
 
-In the dashboard: **PAPER**, **Version v3.2**, Max h 1, START. Afterwards the same with **Version v3.3**. Check:
+In the dashboard: **PAPER**, Max h 1, START → CONFIRM. Check:
 
 | Look at | Healthy |
 |---|---|
-| Top bar | CONNECTED; dots market / fills / binance green (binance only on v3.3) |
+| Top bar | CONNECTED; dots market / fills / binance green |
 | Bot log | no repeated `iteration error`, no frequent reconnects |
-| Quotes placed / cancelled | v3.3: roughly 5–15 placements per minute, not hundreds |
+| Quotes placed / cancelled | roughly 5–15 placements per minute, not hundreds |
 | Momentum guard / early warnings | some per minute, not constantly |
 | `top` on the VPS | CPU well below 50 %, memory steady |
 
@@ -122,9 +122,8 @@ In the dashboard: **PAPER**, **Version v3.2**, Max h 1, START. Afterwards the sa
 
 1. Funding in the MEXC Spot account: **≥ 4.5 XRP**, plus about **$14.5** across USDT / USD1 / USDC. The rebalancer evens them out.
 2. Allow live: edit `bot/.env` to `ALLOW_LIVE=true`, then `sudo systemctl restart xrp-bot`.
-3. **Run 3A (location only):** dashboard → **LIVE**, **Version v3.2**, Round trips **30**, Max h **24** → START → type LIVE → CONFIRM.
-4. When it has finished, **Run 3B:** same, with **Version v3.3**.
-5. Start both on a weekday around **13:00 UTC**.
+3. **Run 3:** dashboard → **LIVE**, Round trips **30**, Max h **24** → START → type LIVE → CONFIRM.
+4. Start it on a weekday around **13:00 UTC**.
 
 **Stopping:** STOP → CONFIRM STOP in the dashboard. Emergency fallback on the VPS: `touch ~/xrp-usdt-scalping/bot/data/STOP`.
 
