@@ -161,7 +161,7 @@ export function summarize(name: string, leader: Series, follower: Series, hours:
 const BOT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /** A JSON WebSocket feed with automatic reconnect (and an optional keep-alive message). */
-function jsonFeed(name: string, url: string, onOpen: (ws: WebSocket) => void, onData: (msg: unknown) => void, log: (m: string) => void, ping?: string) {
+export function jsonFeed(name: string, url: string, onOpen: (ws: WebSocket) => void, onData: (msg: unknown) => void, log: (m: string) => void, ping?: string) {
   let ws: WebSocket | null = null
   let stopped = false
   let pinger: NodeJS.Timeout | null = null

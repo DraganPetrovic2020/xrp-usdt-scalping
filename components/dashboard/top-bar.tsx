@@ -51,6 +51,7 @@ function RunControls() {
   const [mode, setMode] = useState<Mode>('paper')
   const [roundTrips, setRoundTrips] = useState(30)
   const [hours, setHours] = useState(4)
+  const [version, setVersion] = useState<'v3.3' | 'v3.2'>('v3.3')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -110,7 +111,7 @@ function RunControls() {
         confirming === 'start' ? (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#21262d] px-2 py-1" role="group" aria-label="Confirm start">
             <span className={cn('max-w-80 text-xs', mode === 'live' ? 'font-bold text-[#f85149]' : 'text-[#e6edf3]')}>
-              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {roundTrips > 0 ? `Until ${roundTrips} round trips, ` : ''}at most {hours} h.
+              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {version}, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
             </span>
             {mode === 'live' && (
               <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
@@ -126,7 +127,7 @@ function RunControls() {
             )}
             <button
               type="button"
-              onClick={() => void run(() => sendStart(mode, hours, roundTrips), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
+              onClick={() => void run(() => sendStart(mode, hours, roundTrips, version), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
               disabled={busy || (mode === 'live' && typed !== 'LIVE')}
               autoFocus={mode !== 'live'}
               className={cn(big, mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]')}
@@ -160,6 +161,17 @@ function RunControls() {
                 )
               })}
             </div>
+            <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]" title="v3.3 = current (Binance early warning, no calm quoting). v3.2 = previous version, for comparison runs.">
+              Version
+              <select
+                value={version}
+                onChange={(e) => setVersion(e.target.value as 'v3.3' | 'v3.2')}
+                className="rounded border border-[#21262d] bg-[#0d1117] px-1.5 py-1 text-[#e6edf3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]"
+              >
+                <option value="v3.3">v3.3</option>
+                <option value="v3.2">v3.2</option>
+              </select>
+            </label>
             <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={1000} step={1} />
             <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={24} step={0.5} />
             <button
@@ -232,6 +244,7 @@ export function TopBar() {
         {active && mode && (
           <span className={cn('rounded px-2 py-0.5 font-mono text-[11px] font-bold', mode === 'live' ? 'bg-[#da3633]/20 text-[#f85149]' : 'bg-[#58a6ff]/15 text-[#58a6ff]')}>
             {mode === 'live' ? 'LIVE — REAL ORDERS' : 'PAPER'}
+            {service?.run?.version && ` · ${service.run.version}`}
             {service?.run?.adopted && ' (adopted)'}
           </span>
         )}
@@ -239,6 +252,7 @@ export function TopBar() {
           <span className="flex items-center gap-3">
             <Dot on={probe.streams.market} label="market" />
             <Dot on={probe.streams.private} label="fills" />
+            {probe.streams.leader !== undefined && <Dot on={probe.streams.leader} label="binance" />}
           </span>
         )}
       </div>

@@ -32,6 +32,8 @@ export interface LaunchSpec {
   hours: number
   roundTrips: number
   childPort: number
+  /** 'v3.3' (current, no preset) or an earlier preset such as 'v3.2'. */
+  version: 'v3.3' | 'v3.2'
 }
 
 export interface RunExit {
@@ -135,22 +137,22 @@ export class BotService {
 
   /* ---------- commands ---------- */
 
-  startRun(cmd: { mode: 'paper' | 'live'; hours?: number; roundTrips?: number }): { status: number; result: CommandResult } {
+  startRun(cmd: { mode: 'paper' | 'live'; hours?: number; roundTrips?: number; version?: 'v3.3' | 'v3.2' }): { status: number; result: CommandResult } {
     if (this.state !== 'idle') return { status: 409, result: fail(`a run is already ${this.state}`) }
     if (cmd.mode === 'live' && !this.o.allowLive) return { status: 403, result: fail('live trading is disabled: set ALLOW_LIVE=true in bot/.env and restart the service') }
     const hours = cmd.hours ?? DEFAULT_HOURS
     const roundTrips = cmd.roundTrips ?? DEFAULT_ROUND_TRIPS
     let child: ChildHandle
     try {
-      child = this.o.launch({ live: cmd.mode === 'live', hours, roundTrips, childPort: this.o.childPort })
+      child = this.o.launch({ live: cmd.mode === 'live', hours, roundTrips, childPort: this.o.childPort, version: cmd.version ?? 'v3.3' })
     } catch (err) {
       return { status: 500, result: fail(`could not start the run: ${String(err)}`) }
     }
     const runId = ++this.runId
     this.child = child
-    this.run = { mode: cmd.mode, hours, roundTrips, startedAt: Date.now(), pid: child.pid, adopted: false }
+    this.run = { mode: cmd.mode, hours, roundTrips, startedAt: Date.now(), pid: child.pid, adopted: false, version: cmd.version ?? 'v3.3' }
     this.state = 'starting'
-    this.o.log(`START ${cmd.mode.toUpperCase()} run (pid ${child.pid ?? '?'}): ${roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most ${hours} h`)
+    this.o.log(`START ${cmd.mode.toUpperCase()} ${cmd.version ?? 'v3.3'} run (pid ${child.pid ?? '?'}): ${roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most ${hours} h`)
     child.onExit((r) => this.finish(runId, r))
     this.broadcastService()
     void this.watch(runId)
@@ -331,7 +333,17 @@ const LOG_DIR = path.join(BOT_ROOT, 'data', 'service')
 
 /** The real launcher: the unchanged probe as a plain-node child process (Ctrl+C reaches it, cleanup runs). */
 export function launchProbe(spec: LaunchSpec, log: (m: string) => void): ChildHandle {
-  const args = ['--import', 'tsx', 'tools/maker-probe-v3.ts', ...(spec.live ? ['--live'] : []), '--hours', String(spec.hours), '--round-trips', String(spec.roundTrips)]
+  const args = [
+    '--import',
+    'tsx',
+    'tools/maker-probe-v3.ts',
+    ...(spec.live ? ['--live'] : []),
+    '--hours',
+    String(spec.hours),
+    '--round-trips',
+    String(spec.roundTrips),
+    ...(spec.version !== 'v3.3' ? ['--preset', spec.version] : []),
+  ]
   const child = spawn(process.execPath, args, {
     cwd: BOT_ROOT,
     env: { ...process.env, DASHBOARD_PORT: String(spec.childPort) },

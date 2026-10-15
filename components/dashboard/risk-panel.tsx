@@ -48,7 +48,10 @@ export function RiskPanel({ className }: { className?: string }) {
                 : probe.guard.asksOffMs > 0
                   ? `asks off ${Math.ceil(probe.guard.asksOffMs / 1000)} s`
                   : 'ready'}
-              <span className="text-[#7d8590]"> · {probe.guard.triggers}×</span>
+              <span className="text-[#7d8590]">
+                {' '}
+                · {probe.guard.triggers}×{probe.guard.leaderTriggers !== undefined ? ` · early ${probe.guard.leaderTriggers}×` : ''}
+              </span>
             </span>
           </Row>
         )}

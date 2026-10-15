@@ -226,13 +226,22 @@ export const ProbeSnapshotEventSchema = z.object({
   durationMs: z.number().int().nonnegative(),
   /** 0 = no round-trip target. */
   targetRoundTrips: z.number().int().nonnegative(),
-  streams: z.object({ market: z.boolean(), private: z.boolean() }),
+  /** `leader` (v3.3): the Binance early-warning price is fresh. Optional: older bots omit it. */
+  streams: z.object({ market: z.boolean(), private: z.boolean(), leader: z.boolean().optional() }),
   hedge: z.object({ symbol: z.string(), bid: DecimalStringSchema.nullable(), ask: DecimalStringSchema.nullable() }),
   pairs: z.array(ProbePairSchema),
   exposure: z.object({ xrp: DecimalStringSchema, usd: DecimalStringSchema, maxUsd: DecimalStringSchema, blocked: z.boolean() }),
   /** v3.2: quoting mode and momentum guard. Optional: older bots omit them. */
   regime: z.enum(['calm', 'normal']).optional(),
-  guard: z.object({ bidsOffMs: z.number().int().nonnegative(), asksOffMs: z.number().int().nonnegative(), triggers: z.number().int().nonnegative() }).optional(),
+  guard: z
+    .object({
+      bidsOffMs: z.number().int().nonnegative(),
+      asksOffMs: z.number().int().nonnegative(),
+      triggers: z.number().int().nonnegative(),
+      /** v3.3 Binance early warnings. Optional: older bots omit it. */
+      leaderTriggers: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
   /** Free balances by asset as last read from the exchange (empty in paper mode). */
   balances: z.record(z.string(), DecimalStringSchema),
   totals: z.object({
@@ -341,6 +350,8 @@ export const ServiceRunSchema = z.object({
   /** null when the run was found already running after a service restart (adopted). */
   pid: z.number().int().nullable(),
   adopted: z.boolean(),
+  /** Strategy version of the run (optional: older services omit it). */
+  version: z.string().optional(),
 })
 
 export const ServiceLastRunSchema = z.object({
@@ -416,6 +427,8 @@ export const CommandSchema = z.discriminatedUnion('cmd', [
     mode: ModeSchema,
     hours: z.number().positive().max(24).optional(),
     roundTrips: z.number().int().min(0).max(1000).optional(),
+    /** Strategy version; omitted = the current one (v3.3). 'v3.2' reproduces v3.2 exactly. */
+    version: z.enum(['v3.3', 'v3.2']).optional(),
   }),
   z.object({ cmd: z.literal('stop') }),
   /** Rejected while a position is open, or when switching to live without ALLOW_LIVE=true. */

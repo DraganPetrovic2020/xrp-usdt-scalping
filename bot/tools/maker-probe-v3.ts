@@ -10,7 +10,7 @@
  *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
  *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
  *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
- *       [--calm-margin-bps 3 (0 = off)] [--guard-bps 2 (0 = off)] [--no-rebalance]
+ *       [--calm-margin-bps 0 (v3.2: 3)] [--guard-bps 2 (0 = off)] [--early-warning-bps 2 (0 = off)] [--preset v3.2] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
@@ -31,6 +31,13 @@
  *     range exceeds calmExitRangeBps (2) or a guard fires, quotes sit only calmMarginBps (3) from fair (cancelled below calmCancelEdgeBps, 1.5) to win more of the ordinary
  *     flow; as soon as XRP starts moving they are cancelled and re-placed as normal quotes. Every round trip records
  *     which mode its quote was in.
+ *
+ * v3.3 (Binance early warning; defaults — `--preset v3.2` reproduces v3.2 exactly):
+ *   - the Binance USDⓈ-M XRPUSDT perpetual moves ~50 ms before MEXC spot (lead-lag screen); when its mid moves
+ *     ≥ leaderGuardBps (2) within leaderWindowMs (200 ms), the quotes on the side about to be run over are pulled at
+ *     once and that side stays off for leaderPauseMs (5 s) — the v3.2 guard, triggered by the faster market;
+ *   - no Binance price for > leaderStaleMs (2 s) → all quotes cancelled, no quoting until it is back;
+ *   - calm quoting off (calmMarginBps 0): in v3.2 the 3 bps calm quotes took 22 of 23 fills at −2.0 bps.
  *
  * v3.1 spread rule: a pair is quoted only while its market spread (best ask − best bid) is ≥ minMarketSpreadBps
  * (8 bps). Below that, someone else already quotes tighter than our margin, our quotes would sit behind them and
@@ -68,6 +75,7 @@ import { MexcWsClient, mexcBookTickerChannel, mexcDealsChannel } from '../src/ex
 import { DashboardServer, toOwnFillEvent, toRoundTripEvent } from './dashboard-server.js'
 import { parseTradeFee, type AccountFee } from './fee-check.js'
 import { OrderFeed } from './order-feed.js'
+import { jsonFeed } from './lead-lag.js'
 import { ceilTo, floorTo, measureServerOffset, mexcExchange, publicGet, SignedClient, type BookTop, type MyTrade, type ProbeExchange } from './maker-probe.js'
 import { edgeBps, loadPairs, type V2Pair } from './maker-probe-v2.js'
 
@@ -174,6 +182,12 @@ export interface V3Config {
   calmMaxRangeBps: number
   /** Hysteresis: once calm, stay calm until the calm-window range exceeds this (XRP ticks would otherwise flip it). */
   calmExitRangeBps: number
+  /** v3.3 Binance early warning: leader mid move (bps) within leaderWindowMs that pulls the endangered side; 0 = off. */
+  leaderGuardBps: number
+  leaderWindowMs: number
+  leaderPauseMs: number
+  /** No leader price for this long → no quoting (the warning would be blind). */
+  leaderStaleMs: number
   tooFarEdgeBps: number
   placeThrottleMs: number
   staleDataMs: number
@@ -223,11 +237,15 @@ export const DEFAULT_V3: V3Config = {
   guardMoveBps: 2,
   guardWindowMs: 1_000,
   guardPauseMs: 5_000,
-  calmMarginBps: 3,
+  calmMarginBps: 0,
   calmCancelEdgeBps: 1.5,
   calmWindowMs: 5_000,
   calmMaxRangeBps: 1,
   calmExitRangeBps: 2,
+  leaderGuardBps: 2,
+  leaderWindowMs: 200,
+  leaderPauseMs: 5_000,
+  leaderStaleMs: 2_000,
   tooFarEdgeBps: 20,
   placeThrottleMs: 2_000,
   staleDataMs: 3_000,
@@ -260,6 +278,11 @@ export const DEFAULT_V3: V3Config = {
   rebalanceMaxSpreadBps: 5,
   rebalanceMaxFailures: 3,
   minXrpQuotes: 3,
+}
+
+/** Earlier versions, reproducible exactly (the Japan VPS plan's run 3A is `--preset v3.2`). */
+export const PRESETS: Record<string, Partial<V3Config>> = {
+  'v3.2': { calmMarginBps: 3, leaderGuardBps: 0 },
 }
 
 export const V3_PAIRS = ['XRPUSD1', 'XRPUSDC']
@@ -374,7 +397,7 @@ export interface DashboardState {
   startedAt: number
   durationMs: number
   targetRoundTrips: number
-  streams: { market: boolean; private: boolean }
+  streams: { market: boolean; private: boolean; leader?: boolean }
   hedge: { symbol: string; bid: number | null; ask: number | null }
   pairs: {
     symbol: string
@@ -391,7 +414,7 @@ export interface DashboardState {
   exposure: { xrp: number; usd: number; maxUsd: number; blocked: boolean }
   /** v3.2: current quoting mode and the momentum guard (ms left per pulled side). */
   regime: Regime
-  guard: { bidsOffMs: number; asksOffMs: number; triggers: number }
+  guard: { bidsOffMs: number; asksOffMs: number; triggers: number; leaderTriggers: number }
   balances: Record<string, number>
   totals: {
     quoteFills: number
@@ -474,6 +497,13 @@ export class MakerProbeV3 {
   /** v3.2: a side is pulled by the momentum guard until this time. */
   private readonly guardUntil: Record<Side, number> = { BUY: 0, SELL: 0 }
   private guardTriggers = 0
+  /** v3.3: recent leader (Binance perp) mids, oldest first; when the last one arrived; warnings. */
+  private readonly leaderMids: { t: number; mid: number }[] = []
+  private leaderLastAt = Number.NEGATIVE_INFINITY
+  private leaderStale = true
+  private leaderTriggers = 0
+  private lastWarningAt = Number.NEGATIVE_INFINITY
+  private fillsAfterWarning = 0
   private regime: Regime = 'normal'
   private lastRebalance = Number.NEGATIVE_INFINITY
   private rebalanceBackoffUntil = 0
@@ -570,6 +600,47 @@ export class MakerProbeV3 {
     this.privateUp = up
     this.d.log(`private stream ${up ? 'up' : 'DOWN'}: ${reason}`)
     if (!up) this.cancelAllQuotes('private stream down')
+  }
+
+  /** v3.3: a leader (Binance perp) top of book. Pulls the endangered side when the leader jumps. */
+  onLeaderTop(top: BookTop): void {
+    if (!(top.bid > 0 && top.ask > top.bid) || this.cfg.leaderGuardBps <= 0) return
+    const t = this.d.now()
+    const m = mid(top)
+    this.leaderLastAt = t
+    this.leaderMids.push({ t, mid: m })
+    while (this.leaderMids.length > 2 && this.leaderMids[0]!.t < t - this.cfg.leaderWindowMs - 1_000) this.leaderMids.shift()
+    let ref: number | null = null
+    for (const x of this.leaderMids) {
+      if (x.t > t - this.cfg.leaderWindowMs) break
+      ref = x.mid
+    }
+    if (ref === null) return
+    const moveBps = ((m - ref) / ref) * 1e4
+    const side: Side | null = moveBps <= -this.cfg.leaderGuardBps ? 'BUY' : moveBps >= this.cfg.leaderGuardBps ? 'SELL' : null
+    if (!side) return
+    const wasOff = t < this.guardUntil[side]
+    this.guardUntil[side] = Math.max(this.guardUntil[side], t + this.cfg.leaderPauseMs)
+    this.lastWarningAt = t
+    const dir = moveBps > 0 ? 'rising' : 'falling'
+    if (!wasOff) {
+      this.leaderTriggers++
+      this.d.log(`EARLY WARNING: Binance perp ${dir} ${moveBps.toFixed(1)} bps in ${this.cfg.leaderWindowMs} ms — ${side === 'BUY' ? 'bids' : 'asks'} pulled for ${this.cfg.leaderPauseMs / 1000} s`)
+      this.d.event({ type: 'leaderGuard', side, moveBps })
+    }
+    for (const q of this.liveQuotes()) if (q.side === side) this.cancelQuote(q, `early warning (Binance ${dir})`)
+  }
+
+  /** v3.3: is the leader price fresh enough to rely on? Logs and cancels on each change. */
+  private leaderFresh(t: number): boolean {
+    if (this.cfg.leaderGuardBps <= 0) return true
+    const stale = t - this.leaderLastAt > this.cfg.leaderStaleMs
+    if (stale && !this.leaderStale) {
+      this.d.log(`Binance price stale (> ${this.cfg.leaderStaleMs / 1000} s) — quotes cancelled until it is back`)
+      this.cancelAllQuotes('Binance price stale')
+    } else if (!stale && this.leaderStale) this.d.log('Binance price live — quoting allowed')
+    this.leaderStale = stale
+    return !stale
   }
 
   /** v3.2: momentum guard and calm/normal regime, driven by every XRPUSDT top-of-book update. */
@@ -763,6 +834,7 @@ export class MakerProbeV3 {
     const fair = this.fairAt(p.symbol, t)
     const fairBefore = this.fairAt(p.symbol, t - 1_000)
     const sign = f.side === 'BUY' ? 1 : -1
+    if (t - this.lastWarningAt <= 1_000) this.fillsAfterWarning++
     const rec: QuoteFillRec = {
       regime: q.regime,
       key,
@@ -991,7 +1063,8 @@ export class MakerProbeV3 {
         }
       }
       this.maybeHedge()
-      if (!this.stopping && !this.marketDown && this.privateUp && !this.exposureBlocked) await this.placeWanted(t)
+      const leaderOk = this.leaderFresh(t)
+      if (!this.stopping && !this.marketDown && this.privateUp && !this.exposureBlocked && leaderOk) await this.placeWanted(t)
       this.errorSince = null
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -1470,6 +1543,8 @@ export class MakerProbeV3 {
         },
         roundTripPnlAfterRebalanceUsd: totalRtPnl - this.rebalances.reduce((s, r) => s + r.estCostUsd, 0),
         guardTriggers: this.guardTriggers,
+        leaderGuardTriggers: this.leaderTriggers,
+        fillsWithin1sOfWarning: this.fillsAfterWarning,
         byRegime: Object.fromEntries(
           (['calm', 'normal'] as const).map((g) => {
             const r = rts.filter((x) => x.regime === g)
@@ -1500,7 +1575,7 @@ export class MakerProbeV3 {
       startedAt: this.startedAt,
       durationMs: this.cfg.durationMs,
       targetRoundTrips: this.cfg.targetRoundTrips,
-      streams: { market: !this.marketDown, private: this.privateUp },
+      streams: { market: !this.marketDown, private: this.privateUp, ...(this.cfg.leaderGuardBps > 0 ? { leader: this.d.now() - this.leaderLastAt <= this.cfg.leaderStaleMs } : {}) },
       hedge: { symbol: this.hedge.symbol, bid: hedgeTop?.bid ?? null, ask: hedgeTop?.ask ?? null },
       pairs: this.pairs.map((p) => {
         const fair = this.currentFair(p)
@@ -1521,7 +1596,7 @@ export class MakerProbeV3 {
       }),
       exposure: { xrp: this.exposureXrp, usd: Math.abs(this.exposureXrp) * (this.hedgeMid() ?? 0), maxUsd: this.maxExposureUsdSeen, blocked: this.exposureBlocked },
       regime: this.regime,
-      guard: { bidsOffMs: Math.max(0, this.guardUntil.BUY - this.d.now()), asksOffMs: Math.max(0, this.guardUntil.SELL - this.d.now()), triggers: this.guardTriggers },
+      guard: { bidsOffMs: Math.max(0, this.guardUntil.BUY - this.d.now()), asksOffMs: Math.max(0, this.guardUntil.SELL - this.d.now()), triggers: this.guardTriggers, leaderTriggers: this.leaderTriggers },
       balances: Object.fromEntries(Object.entries(this.balances?.free ?? {}).filter(([a]) => assets.has(a))),
       totals: {
         quoteFills: t.quoteFills,
@@ -1550,7 +1625,7 @@ export class MakerProbeV3 {
       `STATUS ${hms} | fills ${t.quoteFills} round trips ${t.roundTrips} | P&L $${t.realizedUsd.toFixed(4)} (mean ${fmtS(t.meanPnlBps)} bps/rt) | ` +
       `edge@fill ${fmtS(t.meanEdgeAtFillBps)} | hedge p50 ${t.hedgeDelayMs.p50 ?? 'n/a'} ms slip ${fmtS(t.meanHedgeSlippageBps)} | ` +
       `exposure ${t.exposureXrp.toFixed(3)} XRP (max $${t.maxExposureUsd.toFixed(2)}) | jump ${t.fillsAfterJump} race ${t.fillsRaceLost} | ` +
-      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''} | ${this.regime} | guard ${this.guardTriggers}`
+      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''} | ${this.regime} | guard ${this.guardTriggers} | early ${this.leaderTriggers}`
     )
   }
 }
@@ -1607,6 +1682,8 @@ async function main(): Promise<void> {
       'min-spread-bps': { type: 'string' },
       'calm-margin-bps': { type: 'string' },
       'guard-bps': { type: 'string' },
+      'early-warning-bps': { type: 'string' },
+      preset: { type: 'string' },
       'no-rebalance': { type: 'boolean' },
       'round-trips': { type: 'string' },
       'no-dashboard': { type: 'boolean' },
@@ -1622,8 +1699,14 @@ async function main(): Promise<void> {
     minMarketSpreadBps: values['min-spread-bps'] !== undefined ? Number(values['min-spread-bps']) : DEFAULT_V3.minMarketSpreadBps,
     calmMarginBps: values['calm-margin-bps'] !== undefined ? Number(values['calm-margin-bps']) : DEFAULT_V3.calmMarginBps,
     guardMoveBps: values['guard-bps'] !== undefined ? Number(values['guard-bps']) : DEFAULT_V3.guardMoveBps,
+    leaderGuardBps: values['early-warning-bps'] !== undefined ? Number(values['early-warning-bps']) : DEFAULT_V3.leaderGuardBps,
     rebalance: values['no-rebalance'] !== true,
     targetRoundTrips: values['round-trips'] ? Number(values['round-trips']) : DEFAULT_V3.targetRoundTrips,
+  }
+  if (values.preset !== undefined) {
+    const preset = PRESETS[values.preset]
+    if (!preset) throw new Error(`unknown --preset ${values.preset} (known: ${Object.keys(PRESETS).join(', ')})`)
+    Object.assign(cfg, preset)
   }
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
   const dir = path.join(BOT_ROOT, 'data', 'probes-v3', `${stamp}${cfg.live ? '' : '-paper'}`)
@@ -1706,6 +1789,7 @@ async function main(): Promise<void> {
     engine.setMarketDown(s !== 'live' && s !== 'rotating', `market ws ${s}`)
   })
 
+  let leader: { stop: () => void } | null = null
   let listenKey: string | null = null
   let priv: MexcWsClient | null = null
   const startPrivate = async () => {
@@ -1771,6 +1855,11 @@ async function main(): Promise<void> {
       (cfg.calmMarginBps > 0 ? `calm quotes ${cfg.calmMarginBps} bps (cancel < ${cfg.calmCancelEdgeBps}) while XRPUSDT moves ≤ ${cfg.calmMaxRangeBps} bps in ${cfg.calmWindowMs / 1000} s; ` : 'calm quoting off; ') +
       (cfg.guardMoveBps > 0 ? `momentum guard ≥ ${cfg.guardMoveBps} bps in ${cfg.guardWindowMs / 1000} s pulls that side ${cfg.guardPauseMs / 1000} s` : 'momentum guard off'),
   )
+  log(
+    cfg.leaderGuardBps > 0
+      ? `v3.3 early warning: Binance perp ≥ ${cfg.leaderGuardBps} bps in ${cfg.leaderWindowMs} ms pulls that side ${cfg.leaderPauseMs / 1000} s; no quoting without a Binance price fresher than ${cfg.leaderStaleMs / 1000} s`
+      : 'Binance early warning off',
+  )
   log(cfg.minMarketSpreadBps > 0 ? `spread rule (v3.1): a pair is quoted only while its market spread is ≥ ${cfg.minMarketSpreadBps} bps` : 'spread rule off (--min-spread-bps 0)')
   log(`clock offset vs MEXC ${serverOffsetMs.toFixed(0)} ms (rtt ${rttMs.toFixed(0)} ms)`)
   log(`to stop cleanly: create ${STOP_FILE} (or press Ctrl+C once when run with plain node)`)
@@ -1779,6 +1868,10 @@ async function main(): Promise<void> {
     if (engine.stopping) throw new Error(engine.stopReason)
     await startPrivate()
     market.start()
+    if (cfg.leaderGuardBps > 0) {
+      type BT = { b?: string; a?: string }
+      leader = jsonFeed('binance-perp', 'wss://fstream.binance.com/ws/xrpusdt@bookTicker', () => {}, (m) => engine.onLeaderTop({ bid: Number((m as BT).b), ask: Number((m as BT).a) }), log)
+    }
     let lastSummary = Date.now()
     let lastClockSync = Date.now()
     let lastKeepAlive = Date.now()
@@ -1823,6 +1916,7 @@ async function main(): Promise<void> {
     engine.requestStop(`error: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
     await engine.shutdown()
+    leader?.stop()
     market.stop()
     ;(priv as MexcWsClient | null)?.stop()
     if (ex && listenKey) await ex.closeListenKey(listenKey).catch(() => {})

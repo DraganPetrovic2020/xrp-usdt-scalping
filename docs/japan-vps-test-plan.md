@@ -44,7 +44,7 @@
 | `node --import tsx tools/lead-lag.ts --minutes 120` | 2 h, during quiet hours | The same at night: is the lead stable? |
 
 **1.5 Cancel speed (needs the API key, but no fill risk)**
-- I'll add a small tool that places a $2 **post-only** order 5 % away from the market, where it can't fill, cancels it at once, and repeats ~50 times. It records how long a cancel takes from Tokyo.
+- `node --import tsx tools/cancel-speed.ts` (in `bot/`) places a ~$2 **post-only** buy 5 % below the market, where it can't fill, cancels it at once, and repeats 50 times, one per second. It prints how long a cancel takes from Tokyo and a GO/NO-GO against the 60 ms rule. It needs ~$2.2 of USD1 free.
 - This is the number that decides whether a 50 ms warning is enough.
 - For this you need a **new API key just for the VPS**: trade-only, no withdrawals, IP-whitelisted to the VPS IP only. Copy `bot/.env` to the VPS over a secure channel (e.g. `scp`) and restrict its permissions (`chmod 600 bot/.env`). Never paste it anywhere.
 
@@ -74,10 +74,10 @@ Funding as before: ~4.5 XRP plus ~$14.5 in USDT/USD1/USDC (the bot checks at sta
 
 | Run | Version | What it isolates | Settings |
 |---|---|---|---|
-| **3A** | **v3.2 unchanged** | **Location only:** same strategy as the PC run (−1.97 bps), now from Tokyo | Round trips 30, max 24 h |
-| **3B** | **v3.3** = v3.2 + Binance early warning, calm quoting off | **The strategy fix**, on top of the location gain | Round trips 30, max 24 h |
+| **3A** | **v3.2 unchanged** | **Location only:** same strategy as the PC run (−1.97 bps), now from Tokyo | Dashboard: LIVE, **Version v3.2**, Round trips 30, Max h 24 |
+| **3B** | **v3.3** = v3.2 + Binance early warning, calm quoting off | **The strategy fix**, on top of the location gain | Dashboard: LIVE, **Version v3.3**, Round trips 30, Max h 24 |
 
-**v3.3, to be built before 3B, with these settings fixed now:**
+**v3.3 (built; the default version), with these settings fixed in advance:**
 - **Binance early warning:** when the Binance USDⓈ-M perpetual's mid moves ≥ 2 bps within 200 ms, pull our quotes on the side about to be hit for 5 s.
 - Calm quoting off: quotes only at 10 bps, cancelled below 5.
 - Unchanged: 10 ms prices, the MEXC momentum guard, the 8 bps spread rule.
@@ -129,7 +129,7 @@ Run them on weekdays and start around 13:00 UTC, so most of each run falls in bu
 
 | I build | You do |
 |---|---|
-| Cancel-speed tool (1.5) | Phase 0 checks (MEXC terms for Japan) |
-| v3.3 with the Binance early warning (and its tests) | Rent and set up the VPS, a VPS-only API key with IP whitelist |
+| ✅ Cancel-speed tool (1.5) | Phase 0 checks (MEXC terms for Japan) |
+| ✅ v3.3 with the Binance early warning (and its tests), and the dashboard's Version choice (v3.3 / v3.2) | Rent and set up the VPS, a VPS-only API key with IP whitelist |
 | Analysis of every output you send back | Run the commands, paste or copy back the results |
 | Setup notes for systemd/Task Scheduler on request | Start and stop runs from the dashboard |

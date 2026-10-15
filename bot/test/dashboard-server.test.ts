@@ -28,7 +28,7 @@ const STATE: DashboardState = {
   ],
   exposure: { xrp: -0.0000001, usd: 0, maxUsd: 3.98, blocked: false },
   regime: 'normal',
-  guard: { bidsOffMs: 0, asksOffMs: 0, triggers: 0 },
+  guard: { bidsOffMs: 0, asksOffMs: 0, triggers: 0, leaderTriggers: 0 },
   balances: { USDT: 10.5, XRP: 5.93 },
   totals: { quoteFills: 0, roundTrips: 0, realizedUsd: 0, meanPnlBps: null, meanEdgeAtFillBps: null, meanHedgeSlippageBps: null, hedgeDelayP50Ms: null, raceLost: 0, hedgeFailures: 0, rebalances: 0, placements: 4, cancels: 0 },
   verdict: 'paper run (no verdict)',

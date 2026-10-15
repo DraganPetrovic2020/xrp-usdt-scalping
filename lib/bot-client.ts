@@ -54,4 +54,4 @@ async function sendCommand(cmd: Command): Promise<CommandResult> {
 
 export const sendStop = () => sendCommand({ cmd: 'stop' })
 
-export const sendStart = (mode: Mode, hours: number, roundTrips: number) => sendCommand({ cmd: 'start', mode, hours, roundTrips })
+export const sendStart = (mode: Mode, hours: number, roundTrips: number, version: 'v3.3' | 'v3.2' = 'v3.3') => sendCommand({ cmd: 'start', mode, hours, roundTrips, version })
