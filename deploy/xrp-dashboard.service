@@ -1,0 +1,19 @@
+# systemd unit for the dashboard (Next.js), listening on 127.0.0.1:3000 only.
+# Build first:  cd ~/xrp-usdt-scalping && corepack pnpm build
+# Install: replace USER below, then
+#   sudo cp deploy/xrp-dashboard.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now xrp-dashboard
+# Open it from your PC through an SSH tunnel:  ssh -L 3000:127.0.0.1:3000 USER@VPS_IP  →  http://localhost:3000
+[Unit]
+Description=XRP bot dashboard
+After=network-online.target xrp-bot.service
+
+[Service]
+User=USER
+WorkingDirectory=/home/USER/xrp-usdt-scalping
+ExecStart=/usr/bin/env corepack pnpm start -H 127.0.0.1 -p 3000
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
