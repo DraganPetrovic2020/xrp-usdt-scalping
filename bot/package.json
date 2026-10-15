@@ -19,7 +19,8 @@
     "maker-probe-v3": "tsx tools/maker-probe-v3.ts",
     "service": "node --import tsx tools/bot-service.ts",
     "opportunity-screen": "tsx tools/opportunity-screen.ts",
-    "lead-lag": "tsx tools/lead-lag.ts"
+    "lead-lag": "tsx tools/lead-lag.ts",
+    "cancel-speed": "tsx tools/cancel-speed.ts"
   },
   "dependencies": {
     "@xrp/shared": "workspace:*",
