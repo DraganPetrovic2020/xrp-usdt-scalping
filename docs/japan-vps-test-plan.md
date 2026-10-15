@@ -1,0 +1,135 @@
+# Test plan: the MEXC XRP bot on a Japan (Tokyo) VPS
+
+**Goal.** Find out whether running close to the exchanges turns the strategy's main loss into a manageable one. The loss: fills that come right before XRP moves, which cost ~5 bps on the hedge in v3.2. Every step below either measures something for free or tests one change at a time, with its pass/fail rule written down before it runs.
+
+**Why Tokyo.** From your PC, Binance moves ~40–50 ms before MEXC spot, but a cancel takes ~100 ms+ to reach MEXC. Binance's servers are in Tokyo. If MEXC's are near too, a Tokyo VPS sees Binance sooner and cancels faster. That could turn the early warning from "too late" into "in time". Phase 1 checks whether that is actually true before any money is used.
+
+---
+
+## Phase 0: Before renting anything (you)
+
+| # | Check | Why |
+|---|---|---|
+| 0.1 | **MEXC's terms of service: restricted jurisdictions.** Is use from Japan, or from a Japanese IP, allowed? | Japan's financial regulator has warned about MEXC operating unregistered. Don't run live if MEXC's terms exclude it. |
+| 0.2 | **Binance public market data from Japan.** The bot only *reads* Binance prices; it never trades there. Phase 1 confirms the feed connects. | The v3.3 early warning depends on it. |
+| 0.3 | **Budget:** a small VPS is ~$10–40/month. Trading funds stay at ~$20. | — |
+
+## Phase 1: Set up the VPS and measure, with no money at risk (about 1 day)
+
+**1.1 VPS**
+- Tokyo region.
+- **Ubuntu 24.04 LTS** recommended: lighter than Windows and easy to keep running. Windows Server also works.
+- 2 vCPU, 2–4 GB RAM, a static public IP.
+- If the provider offers several Tokyo zones or networks, measure each (1.4) and keep the fastest.
+
+**1.2 Software**
+- Node.js 24 LTS, and time synchronisation switched on (chrony or systemd-timesyncd on Linux; Windows Time on Windows).
+- Copy the project **without** `node_modules`, `.next`, `bot/data` and `bot/.env`. Then:
+  ```
+  corepack enable
+  corepack pnpm install
+  corepack pnpm --filter @xrp/bot test      # must report all tests passed
+  ```
+
+**1.3 Security**
+- No inbound ports except SSH (or RDP), with keys or a strong password.
+- The bot and dashboard listen on `127.0.0.1` only. You reach the dashboard through an SSH tunnel (see Phase 4), never via a public port.
+
+**1.4 Measurements (all public, no keys)**
+
+| Command (in `bot/`) | Duration | What it tells us |
+|---|---|---|
+| `node --import tsx src/tools/time-sync.ts` | 1 min | Round trip to MEXC's API from Tokyo (your PC: ~80 ms) |
+| `node --import tsx tools/lead-lag.ts --minutes 120` | 2 h, during **13:00–17:00 UTC** | Does Binance lead MEXC spot from Tokyo, by how much, and how reliably |
+| `node --import tsx tools/lead-lag.ts --minutes 120` | 2 h, during quiet hours | The same at night: is the lead stable? |
+
+**1.5 Cancel speed (needs the API key, but no fill risk)**
+- I'll add a small tool that places a $2 **post-only** order 5 % away from the market, where it can't fill, cancels it at once, and repeats ~50 times. It records how long a cancel takes from Tokyo.
+- This is the number that decides whether a 50 ms warning is enough.
+- For this you need a **new API key just for the VPS**: trade-only, no withdrawals, IP-whitelisted to the VPS IP only. Copy `bot/.env` to the VPS over a secure channel (e.g. `scp`) and restrict its permissions (`chmod 600 bot/.env`). Never paste it anywhere.
+
+**Go / no-go after Phase 1 (fixed now):**
+
+| Measure | Go if |
+|---|---|
+| MEXC API round trip (median) | ≤ 30 ms |
+| Cancel time (median) | ≤ 60 ms |
+| Binance perpetual lead over MEXC spot, from Tokyo | follow rate ≥ 60 %, median head start ≥ **cancel time + 10 ms**, ≥ 20 usable jumps/h |
+
+- If all pass, continue to Phase 2.
+- **If not, stop here.** Being in Tokyo then doesn't give us the speed the strategy needs, and the honest conclusion is that this strategy can't be fixed by location.
+
+## Phase 2: The bot on the VPS in paper mode (2–3 hours)
+
+- Start the bot service (Phase 4) and run **paper** runs of v3.2, then v3.3, for ~1 hour each.
+- Check the mechanics only, not profit (paper fills are optimistic):
+  - both streams stay connected, with no `iteration error` storms;
+  - placements and cancels per minute are sane;
+  - the guard and early-warning trigger counts are plausible;
+  - CPU and memory are steady.
+
+## Phase 3: Live verdict runs (one change at a time)
+
+Funding as before: ~4.5 XRP plus ~$14.5 in USDT/USD1/USDC (the bot checks at startup). Same safety limits: loss limit −$1, exposure cap, stop on 3 hedge failures in a row, fee guard.
+
+| Run | Version | What it isolates | Settings |
+|---|---|---|---|
+| **3A** | **v3.2 unchanged** | **Location only:** same strategy as the PC run (−1.97 bps), now from Tokyo | Round trips 30, max 24 h |
+| **3B** | **v3.3** = v3.2 + Binance early warning, calm quoting off | **The strategy fix**, on top of the location gain | Round trips 30, max 24 h |
+
+**v3.3, to be built before 3B, with these settings fixed now:**
+- **Binance early warning:** when the Binance USDⓈ-M perpetual's mid moves ≥ 2 bps within 200 ms, pull our quotes on the side about to be hit for 5 s.
+- Calm quoting off: quotes only at 10 bps, cancelled below 5.
+- Unchanged: 10 ms prices, the MEXC momentum guard, the 8 bps spread rule.
+- If the Binance feed drops, quoting pauses until it's back (no warning means no quoting).
+
+**Verdict rule for each run (unchanged):** ≥ 30 round trips, mean result > 0 and total > 0, otherwise KILL.
+
+**Also recorded, to understand the result:**
+- share of race-lost fills;
+- hedge slippage;
+- mean result of clean fills;
+- number of early-warning pulls;
+- fills that came within 1 s after an early warning.
+
+Run them on weekdays and start around 13:00 UTC, so most of each run falls in busy hours.
+
+## Phase 4: Running it day to day
+
+- **Bot service:** `node --import tsx tools/bot-service.ts`, kept running with a process manager:
+  - Linux: a `systemd` unit;
+  - Windows: Task Scheduler "at startup" or NSSM.
+  
+  It never starts a run by itself. Runs are started from the dashboard.
+- **Dashboard,** either way:
+  - run it on the VPS (`corepack pnpm build && corepack pnpm start`, listening on localhost) and open it from your PC through an SSH tunnel: `ssh -L 3000:localhost:3000 user@vps`, then http://localhost:3000; or
+  - run the dashboard on your PC and tunnel only the service: `ssh -L 8787:localhost:8787 user@vps`.
+- **Control token:** the same `BOT_CONTROL_TOKEN` in the VPS `bot/.env` and in `.env.local` wherever the dashboard runs.
+- **Emergency stop:** the dashboard's STOP, or `touch bot/data/STOP` on the VPS. Both run the full cleanup.
+- **Results:** `bot/data/probes-v3/<run>/summary.json`, copied back with `scp` for analysis.
+
+## Phase 5: Decisions
+
+| Outcome | Next step |
+|---|---|
+| 3A positive | Location alone fixes it. Run a second 3A to confirm (one positive run can be luck), then consider XRPEUR (screen: wide spread 100 % of the time) and gradually larger size. |
+| 3A negative, 3B positive | The early warning works. Confirm with a second 3B, then the same path. |
+| Both negative | The informed flow is faster than a retail setup, even in Tokyo. Stop this strategy for good; the final report gets the result. |
+
+## Timeline
+
+| Day | Work |
+|---|---|
+| 1 | Phase 0, VPS set-up, measurements 1.4 (busy + quiet), cancel-speed test 1.5 |
+| 2 | Go/no-go; I build v3.3 and the cancel-speed tool; Phase 2 paper runs |
+| 3 | Run 3A (up to 24 h) |
+| 4–5 | Run 3B (up to 24 h), decision |
+
+## What I build and what you do
+
+| I build | You do |
+|---|---|
+| Cancel-speed tool (1.5) | Phase 0 checks (MEXC terms for Japan) |
+| v3.3 with the Binance early warning (and its tests) | Rent and set up the VPS, a VPS-only API key with IP whitelist |
+| Analysis of every output you send back | Run the commands, paste or copy back the results |
+| Setup notes for systemd/Task Scheduler on request | Start and stop runs from the dashboard |
