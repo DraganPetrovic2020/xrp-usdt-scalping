@@ -612,8 +612,8 @@ describe('maker probe v3.3 - Binance early warning', () => {
     }
   }
 
-  it('v3.3 defaults: early warning from Binance spot, 2 bps in 200 ms, 5 s pause, stale after 2 s', () => {
-    expect(DEFAULT_V3).toMatchObject({ leaderGuardBps: 2, leaderWindowMs: 200, leaderPauseMs: 5_000, leaderStaleMs: 2_000, leaderFeed: 'binance-spot' })
+  it('v3.3 defaults: early warning from Binance spot, 2 bps in 200 ms, 5 s pause, stale after 10 s', () => {
+    expect(DEFAULT_V3).toMatchObject({ leaderGuardBps: 2, leaderWindowMs: 200, leaderPauseMs: 5_000, leaderStaleMs: 10_000, leaderFeed: 'binance-spot' })
   })
 
   it('does not quote until a Binance price has arrived', async () => {
@@ -652,7 +652,9 @@ describe('maker probe v3.3 - Binance early warning', () => {
     await step(3)
     const open = [...h.ex.open.values()].map((o) => o.clientOrderId)
     expect(open.length).toBe(4)
-    await step(3, 1.3714, 1.3716, false) // no Binance updates for 3 s
+    await step(3, 1.3714, 1.3716, false) // 3 s without a Binance update: a quiet market, not a dead feed
+    expect(h.ex.cancelled).not.toEqual(expect.arrayContaining(open))
+    await step(8, 1.3714, 1.3716, false) // > 10 s: stale
     expect(h.ex.cancelled).toEqual(expect.arrayContaining(open))
     expect(h.logs.some((l) => l.startsWith('Binance price stale'))).toBe(true)
     expect(h.engine.dashboardState().streams.leader).toBe(false)
@@ -662,6 +664,22 @@ describe('maker probe v3.3 - Binance early warning', () => {
     await step(3)
     expect(h.ex.placed.length).toBeGreaterThan(placed)
     expect(h.engine.dashboardState().streams.leader).toBe(true)
+  })
+
+  it('a dropped Binance connection cancels everything at once; quoting resumes with the next Binance price', async () => {
+    const h = setup(V33)
+    const step = stepper(h)
+    await step(3)
+    const open = [...h.ex.open.values()].map((o) => o.clientOrderId)
+    h.engine.onLeaderDisconnected()
+    await h.engine.flush()
+    expect(h.ex.cancelled).toEqual(expect.arrayContaining(open))
+    expect(h.logs.some((l) => l.startsWith('Binance price stale or disconnected'))).toBe(true)
+    const placed = h.ex.placed.length
+    await step(1, 1.3714, 1.3716, false)
+    expect(h.ex.placed.length).toBe(placed)
+    await step(3)
+    expect(h.ex.placed.length).toBeGreaterThan(placed)
   })
 
   it('counts quote fills that come within 1 s of an early warning', async () => {

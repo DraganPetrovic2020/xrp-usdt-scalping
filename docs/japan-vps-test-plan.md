@@ -97,6 +97,9 @@ Funding as before: ~4.5 XRP plus ~$14.5 in USDT/USD1/USDC (the bot checks at sta
 - Quotes 10 bps from fair value, cancelled below 5 (calm quoting has been removed from the code).
 - Unchanged: 10 ms prices, the MEXC momentum guard, the 8 bps spread rule.
 - If the Binance feed drops, quoting pauses until it's back (no warning means no quoting).
+- *Changes before the live run (2026-10-22), from the Tokyo paper runs:*
+  - Binance counts as stale only after **10 s** without data, or at once when its connection drops. It was 2 s, but Binance only sends a price when it changes, so at quiet hours the 2 s limit cancelled quotes 40 times an hour by false alarm.
+  - Connections to MEXC are **kept open** (60 s instead of Node's 4 s, plus a tiny request every 10 s). Measured from the PC, a request after a few idle seconds took 210–580 ms on a new connection against 81–96 ms on an open one, so many orders and hedges had been paying the reconnect time.
 
 **Verdict rule (unchanged):** ≥ 30 round trips, mean result > 0 and total > 0, otherwise KILL.
 

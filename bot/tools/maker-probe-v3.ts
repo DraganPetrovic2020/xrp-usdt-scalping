@@ -33,7 +33,12 @@
  *     Binance perpetual: 55 vs 48 ms, follow rate 81 %, corr 0.43; --leader binance-perp switches); when its mid moves
  *     ≥ leaderGuardBps (2) within leaderWindowMs (200 ms), the quotes on the side about to be run over are pulled at
  *     once and that side stays off for leaderPauseMs (5 s) — the momentum guard, triggered by the faster market;
- *   - no Binance price for > leaderStaleMs (2 s) → all quotes cancelled, no quoting until it is back.
+ *   - Binance connection lost, or no Binance price for > leaderStaleMs (10 s) → all quotes cancelled, no quoting until
+ *     it is back. (Binance only sends a price when it changes: at quiet hours a 2 s limit raised false alarms.)
+ *
+ * Warm connections: requests to MEXC reuse open connections for 60 s (Node's default closes them after 4 s idle, so
+ * many orders paid for a new TLS connection: measured from the PC, 210-580 ms vs 81-96 ms per request), and a tiny
+ * request every 10 s keeps one ready for the next order or hedge.
  *
  * v3.1 spread rule: a pair is quoted only while its market spread (best ask − best bid) is ≥ minMarketSpreadBps
  * (8 bps). Below that, someone else already quotes tighter than our margin, our quotes would sit behind them and
@@ -72,6 +77,7 @@ import { DashboardServer, toOwnFillEvent, toRoundTripEvent } from './dashboard-s
 import { parseTradeFee, type AccountFee } from './fee-check.js'
 import { OrderFeed } from './order-feed.js'
 import { jsonFeed } from './lead-lag.js'
+import { Agent, setGlobalDispatcher } from 'undici'
 import { ceilTo, floorTo, measureServerOffset, mexcExchange, publicGet, SignedClient, type BookTop, type MyTrade, type ProbeExchange } from './maker-probe.js'
 import { edgeBps, loadPairs, type V2Pair } from './maker-probe-v2.js'
 
@@ -231,7 +237,7 @@ export const DEFAULT_V3: V3Config = {
   leaderGuardBps: 2,
   leaderWindowMs: 200,
   leaderPauseMs: 5_000,
-  leaderStaleMs: 2_000,
+  leaderStaleMs: 10_000,
   leaderFeed: 'binance-spot',
   tooFarEdgeBps: 20,
   placeThrottleMs: 2_000,
@@ -610,12 +616,19 @@ export class MakerProbeV3 {
     for (const q of this.liveQuotes()) if (q.side === side) this.cancelQuote(q, `early warning (Binance ${dir})`)
   }
 
+  /** v3.3: the leader's connection dropped: treat it as stale at once (the feed reconnects by itself). */
+  onLeaderDisconnected(): void {
+    if (this.cfg.leaderGuardBps <= 0) return
+    this.leaderLastAt = Number.NEGATIVE_INFINITY
+    this.leaderFresh(this.d.now())
+  }
+
   /** v3.3: is the leader price fresh enough to rely on? Logs and cancels on each change. */
   private leaderFresh(t: number): boolean {
     if (this.cfg.leaderGuardBps <= 0) return true
     const stale = t - this.leaderLastAt > this.cfg.leaderStaleMs
     if (stale && !this.leaderStale) {
-      this.d.log(`Binance price stale (> ${this.cfg.leaderStaleMs / 1000} s) — quotes cancelled until it is back`)
+      this.d.log(`Binance price stale or disconnected (> ${this.cfg.leaderStaleMs / 1000} s without data) — quotes cancelled until it is back`)
       this.cancelAllQuotes('Binance price stale')
     } else if (!stale && this.leaderStale) this.d.log('Binance price live — quoting allowed')
     this.leaderStale = stale
@@ -1617,7 +1630,13 @@ async function checkRebalanceSymbols(fetchFn: typeof fetch): Promise<void> {
   }
 }
 
+/** Keep MEXC connections open (see the header): set before the first request. */
+export const KEEP_ALIVE_MS = 60_000
+export const WARM_EVERY_MS = 10_000
+
 async function main(): Promise<void> {
+  setGlobalDispatcher(new Agent({ keepAliveTimeout: KEEP_ALIVE_MS, keepAliveMaxTimeout: 10 * KEEP_ALIVE_MS }))
+  const warm = setInterval(() => void fetch('https://api.mexc.com/api/v3/time', { signal: AbortSignal.timeout(5_000) }).then((r) => r.arrayBuffer()).catch(() => {}), WARM_EVERY_MS)
   const { values } = parseArgs({
     options: {
       live: { type: 'boolean' },
@@ -1808,7 +1827,15 @@ async function main(): Promise<void> {
     market.start()
     if (cfg.leaderGuardBps > 0) {
       type BT = { b?: string; a?: string }
-      leader = jsonFeed(cfg.leaderFeed, LEADER_FEEDS[cfg.leaderFeed].url, () => {}, (m) => engine.onLeaderTop({ bid: Number((m as BT).b), ask: Number((m as BT).a) }), log)
+      leader = jsonFeed(
+        cfg.leaderFeed,
+        LEADER_FEEDS[cfg.leaderFeed].url,
+        () => {},
+        (m) => engine.onLeaderTop({ bid: Number((m as BT).b), ask: Number((m as BT).a) }),
+        log,
+        undefined,
+        () => engine.onLeaderDisconnected(),
+      )
     }
     let lastSummary = Date.now()
     let lastClockSync = Date.now()
@@ -1854,6 +1881,7 @@ async function main(): Promise<void> {
     engine.requestStop(`error: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
     await engine.shutdown()
+    clearInterval(warm)
     leader?.stop()
     market.stop()
     ;(priv as MexcWsClient | null)?.stop()
