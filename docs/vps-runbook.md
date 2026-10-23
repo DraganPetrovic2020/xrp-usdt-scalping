@@ -149,4 +149,5 @@ sudo systemctl restart xrp-bot xrp-dashboard          # only while no run is act
 - Use the same commands in PowerShell, from `bot\`, with `node --import tsx …`.
 - Create `bot\.env` with Notepad.
 - Start the service with `node --import tsx tools/bot-service.ts` in a console you leave open (or a Task Scheduler task "at startup").
+- In that console, turn **QuickEdit Mode** off (title bar → Properties → Options) and don't click inside it: a click pauses console output (title "Select …"). The service no longer freezes on that, but its console lines stop until you press Esc.
 - The simplest dashboard is local: `corepack pnpm build`, then `corepack pnpm start -H 127.0.0.1 -p 3000`, opened in a browser **on the VPS** over RDP. No tunnel needed.

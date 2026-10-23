@@ -103,7 +103,7 @@ describe('bot service', () => {
     for (const r of runs.splice(0)) await r.dash?.stop()
   })
 
-  async function setup(over: { token?: string | null; allowLive?: boolean; readAccount?: (() => Promise<AccountRead>) | null } = {}) {
+  async function setup(over: { token?: string | null; allowLive?: boolean; readAccount?: (() => Promise<AccountRead>) | null; log?: (m: string) => void } = {}) {
     const childPort = await freePort()
     const launched: LaunchSpec[] = []
     let stopRequests = 0
@@ -126,7 +126,7 @@ describe('bot service', () => {
       clearChildStop: () => {
         stopPending = false
       },
-      log: () => {},
+      log: over.log ?? (() => {}),
       retryMs: 50,
       adoptedGoneMs: 300,
       readAccount: over.readAccount ?? null,
@@ -246,5 +246,14 @@ describe('bot service', () => {
     const { base } = await setup()
     const evs = await collect(base, (e) => e.some((x) => x.type === 'holdings'))
     expect(evs.find((e) => e.type === 'holdings')).toMatchObject({ ts: 0, error: expect.stringContaining('no MEXC API keys') })
+  })
+
+  it('STOP writes the stop request before anything is logged (a frozen console cannot delay it)', async () => {
+    const order: string[] = []
+    const { post, stops } = await setup({ log: (m) => order.push(`log:${m.split(':')[0]} stops=${stops()}`) })
+    expect((await post({ cmd: 'start', mode: 'paper' })).status).toBe(200)
+    await until(() => service!.state === 'running')
+    expect((await post({ cmd: 'stop' })).status).toBe(200)
+    expect(order.find((l) => l.startsWith('log:STOP requested'))).toBe('log:STOP requested stops=1')
   })
 })

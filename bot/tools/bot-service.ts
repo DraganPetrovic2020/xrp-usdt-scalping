@@ -18,7 +18,10 @@
  *     stop = the probe's own clean shutdown via bot/data/STOP (re-requested every 2 s until it exits, removed once it
  *     has); the service never kills a run;
  *   - a run found already listening on the child port at service start (service restarted mid-run) is adopted:
- *     shown and stoppable, never restarted.
+ *     shown and stoppable, never restarted;
+ *   - commands act first and log afterwards, and console output goes through a separate thread: a console window
+ *     frozen by a click (Windows QuickEdit, title "Select …") can no longer delay a STOP or the reply to the dashboard.
+ *     service.log gets every line at once either way.
  *
  * Binds to 127.0.0.1 only.
  */
@@ -28,6 +31,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Worker } from 'node:worker_threads'
 import { CommandSchema, PROTOCOL_VERSION, type CommandResult, type ServiceEvent, type ServiceLastRun, type ServiceRun } from '@xrp/shared'
 import { fail, json, readBody, sse, tokenMatches } from './dashboard-server.js'
 import { accountReader, toHoldingsEvent, type AccountRead } from './holdings.js'
@@ -224,9 +228,9 @@ export class BotService {
     if (this.state === 'idle') return { status: 409, result: fail('no run is active') }
     if (this.state !== 'stopping') {
       this.state = 'stopping'
-      this.o.log('STOP requested: the run is cancelling its quotes and flattening')
-      this.o.requestChildStop()
+      this.o.requestChildStop() // act before logging: nothing may delay the stop request
       this.broadcastService()
+      this.o.log('STOP requested: the run is cancelling its quotes and flattening')
     }
     return { status: 200, result: { ok: true } }
   }
@@ -459,14 +463,30 @@ export function launchProbe(spec: LaunchSpec, log: (m: string) => void): ChildHa
   return handle
 }
 
+/**
+ * Console output from a worker thread. On Windows a console write blocks while the window is in selection mode
+ * (QuickEdit: a click in the window); the worker waits then, the service does not. Lines queue up and appear once the
+ * window is released.
+ */
+export function consoleWriter(): (line: string) => void {
+  try {
+    const w = new Worker("const { parentPort } = require('node:worker_threads'); const { writeSync } = require('node:fs'); parentPort.on('message', (s) => { try { writeSync(2, s) } catch {} })", { eval: true })
+    w.unref()
+    return (line) => w.postMessage(line)
+  } catch {
+    return (line) => void process.stderr.write(line)
+  }
+}
+
 async function main(): Promise<void> {
   const envFile = path.join(BOT_ROOT, '.env')
   if (existsSync(envFile)) process.loadEnvFile(envFile)
   mkdirSync(LOG_DIR, { recursive: true })
+  const toConsole = consoleWriter()
   const log = (m: string) => {
     const line = `${new Date().toISOString()} ${m}\n`
-    process.stderr.write(line)
     appendFileSync(path.join(LOG_DIR, 'service.log'), line)
+    toConsole(line)
   }
   const port = process.env.DASHBOARD_PORT ? Number(process.env.DASHBOARD_PORT) : 8787
   const childPort = process.env.SERVICE_CHILD_PORT ? Number(process.env.SERVICE_CHILD_PORT) : 8788
