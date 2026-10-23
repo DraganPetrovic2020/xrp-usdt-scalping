@@ -126,6 +126,9 @@ describe('bot service protocol', () => {
     expect(CommandSchema.safeParse({ cmd: 'start' }).success).toBe(false)
     expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', hours: 25 }).success).toBe(false)
     expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', roundTrips: 1.5 }).success).toBe(false)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', orderUsd: 5 }).success).toBe(true)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', orderUsd: 1 }).success).toBe(false)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', orderUsd: 51 }).success).toBe(false)
   })
 
   it('round-trips a service event', () => {

@@ -51,6 +51,7 @@ function RunControls() {
   const [mode, setMode] = useState<Mode>('paper')
   const [roundTrips, setRoundTrips] = useState(30)
   const [hours, setHours] = useState(4)
+  const [orderUsd, setOrderUsd] = useState(2)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -70,7 +71,7 @@ function RunControls() {
   const connected = link === 'open' || link === 'stale'
   if (!connected || !service) return null
 
-  const valid = Number.isInteger(roundTrips) && roundTrips >= 0 && roundTrips <= 1000 && hours > 0 && hours <= 24
+  const valid = Number.isInteger(roundTrips) && roundTrips >= 0 && roundTrips <= 1000 && hours > 0 && hours <= 24 && orderUsd >= 1.5 && orderUsd <= 50
   const canCommand = service.commandsEnabled
 
   const run = async (fn: () => ReturnType<typeof sendStop>, sent: string) => {
@@ -110,7 +111,7 @@ function RunControls() {
         confirming === 'start' ? (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#21262d] px-2 py-1" role="group" aria-label="Confirm start">
             <span className={cn('max-w-80 text-xs', mode === 'live' ? 'font-bold text-[#f85149]' : 'text-[#e6edf3]')}>
-              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {roundTrips > 0 ? `Until ${roundTrips} round trips, ` : ''}at most {hours} h.
+              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} ${orderUsd} per quote, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
             </span>
             {mode === 'live' && (
               <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
@@ -126,7 +127,7 @@ function RunControls() {
             )}
             <button
               type="button"
-              onClick={() => void run(() => sendStart(mode, hours, roundTrips), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
+              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
               disabled={busy || (mode === 'live' && typed !== 'LIVE')}
               autoFocus={mode !== 'live'}
               className={cn(big, mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]')}
@@ -162,6 +163,7 @@ function RunControls() {
             </div>
             <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={1000} step={1} />
             <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={24} step={0.5} />
+            <NumberField label="Size $" value={orderUsd} onChange={setOrderUsd} min={1.5} max={50} step={0.5} />
             <button
               type="button"
               onClick={() => (setError(null), setConfirming('start'))}
@@ -232,6 +234,7 @@ export function TopBar() {
         {active && mode && (
           <span className={cn('rounded px-2 py-0.5 font-mono text-[11px] font-bold', mode === 'live' ? 'bg-[#da3633]/20 text-[#f85149]' : 'bg-[#58a6ff]/15 text-[#58a6ff]')}>
             {mode === 'live' ? 'LIVE — REAL ORDERS' : 'PAPER'}
+            {service?.run?.orderUsd !== undefined && ` · $${service.run.orderUsd}/quote`}
             {service?.run?.adopted && ' (adopted)'}
           </span>
         )}

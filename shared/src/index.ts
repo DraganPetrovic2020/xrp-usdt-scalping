@@ -347,6 +347,8 @@ export const ServiceRunSchema = z.object({
   /** null when the run was found already running after a service restart (adopted). */
   pid: z.number().int().nullable(),
   adopted: z.boolean(),
+  /** USD per quote (optional: older services omit it). */
+  orderUsd: z.number().optional(),
 })
 
 export const ServiceLastRunSchema = z.object({
@@ -422,6 +424,8 @@ export const CommandSchema = z.discriminatedUnion('cmd', [
     mode: ModeSchema,
     hours: z.number().positive().max(24).optional(),
     roundTrips: z.number().int().min(0).max(1000).optional(),
+    /** USD per quote ($1.5-$50; default $2). Size-based limits scale with it; the loss limit does not. */
+    orderUsd: z.number().min(1.5).max(50).optional(),
   }),
   z.object({ cmd: z.literal('stop') }),
   /** Rejected while a position is open, or when switching to live without ALLOW_LIVE=true. */

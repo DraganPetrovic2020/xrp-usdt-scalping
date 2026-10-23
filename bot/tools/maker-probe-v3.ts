@@ -9,7 +9,7 @@
  *   Stop cleanly at any time: create the file bot/data/STOP (or press Ctrl+C ONCE in a plain-node run).
  *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
  *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
- *       [--hours 4] [--round-trips 30] [--order-usd 2] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
+ *       [--hours 4] [--round-trips 30] [--order-usd 2 ($1.5-$50; size-based limits scale with it)] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
  *       [--guard-bps 2 (0 = off)] [--early-warning-bps 2 (0 = off)] [--leader binance-spot|binance-perp] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
@@ -276,6 +276,30 @@ export type LeaderFeed = 'binance-spot' | 'binance-perp'
 export const LEADER_FEEDS: Record<LeaderFeed, { label: string; url: string }> = {
   'binance-spot': { label: 'Binance spot', url: 'wss://stream.binance.com:9443/ws/xrpusdt@bookTicker' },
   'binance-perp': { label: 'Binance perp', url: 'wss://fstream.binance.com/ws/xrpusdt@bookTicker' },
+}
+
+/** Quote size bounds (USD per quote): MEXC's minimum order is $1, so stay clear of it after rounding. */
+export const MIN_ORDER_USD = 1.5
+export const MAX_ORDER_USD = 50
+
+/**
+ * The dollar limits that were sized for $2 quotes, scaled to another quote size (identical at $2). The realised-loss
+ * stop (lossLimitUsd) deliberately stays fixed.
+ */
+export function scaledToOrderSize(cfg: V3Config, orderUsd: number): V3Config {
+  if (!(orderUsd >= MIN_ORDER_USD && orderUsd <= MAX_ORDER_USD)) throw new Error(`quote size must be $${MIN_ORDER_USD}-$${MAX_ORDER_USD}, got ${orderUsd}`)
+  return {
+    ...cfg,
+    orderUsd,
+    maxExposureUsd: Math.max(3, 1.5 * orderUsd),
+    maxHedgeUsd: Math.max(5, 2.5 * orderUsd),
+    rebalanceLowUsd: 1.25 * orderUsd,
+    rebalanceTargetUsd: 2.25 * orderUsd,
+    usdtLowUsd: 2.25 * orderUsd,
+    usdtTargetUsd: 2.75 * orderUsd,
+    rebalanceMaxOrderUsd: Math.max(6, 3 * orderUsd),
+    rebalanceMaxTotalUsd: Math.max(60, 30 * orderUsd),
+  }
 }
 
 export const V3_PAIRS = ['XRPUSD1', 'XRPUSDC']
@@ -1650,11 +1674,10 @@ async function main(): Promise<void> {
       'no-dashboard': { type: 'boolean' },
     },
   })
-  const cfg: V3Config = {
+  const base: V3Config = {
     ...DEFAULT_V3,
     live: values.live === true,
     durationMs: (values.hours ? Number(values.hours) : 4) * 3_600_000,
-    orderUsd: values['order-usd'] ? Math.min(Number(values['order-usd']), 3) : DEFAULT_V3.orderUsd,
     marginBps: values['margin-bps'] ? Number(values['margin-bps']) : DEFAULT_V3.marginBps,
     cancelEdgeBps: values['cancel-edge-bps'] ? Number(values['cancel-edge-bps']) : DEFAULT_V3.cancelEdgeBps,
     minMarketSpreadBps: values['min-spread-bps'] !== undefined ? Number(values['min-spread-bps']) : DEFAULT_V3.minMarketSpreadBps,
@@ -1664,6 +1687,7 @@ async function main(): Promise<void> {
     rebalance: values['no-rebalance'] !== true,
     targetRoundTrips: values['round-trips'] ? Number(values['round-trips']) : DEFAULT_V3.targetRoundTrips,
   }
+  const cfg = scaledToOrderSize(base, values['order-usd'] ? Number(values['order-usd']) : DEFAULT_V3.orderUsd)
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-')
   const dir = path.join(BOT_ROOT, 'data', 'probes-v3', `${stamp}${cfg.live ? '' : '-paper'}`)
   mkdirSync(dir, { recursive: true })

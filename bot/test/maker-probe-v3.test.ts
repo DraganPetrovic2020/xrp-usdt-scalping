@@ -6,7 +6,7 @@ import type { V2Pair } from '../tools/maker-probe-v2.js'
 import { ServerEventSchema } from '@xrp/shared'
 import { toProbeEvent } from '../tools/dashboard-server.js'
 import { SignedClient } from '../tools/maker-probe.js'
-import { DEFAULT_V3, MakerProbeV3, mexcV3Exchange, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
+import { DEFAULT_V3, MakerProbeV3, mexcV3Exchange, scaledToOrderSize, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
 
 const XRPUSD1: V2Pair = { symbol: 'XRPUSD1', base: 'XRP', quote: 'USD1', baseLeg: 'XRPUSDT', quoteLeg: 'USD1USDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
 const XRPUSDC: V2Pair = { symbol: 'XRPUSDC', base: 'XRP', quote: 'USDC', baseLeg: 'XRPUSDT', quoteLeg: 'USDCUSDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
@@ -689,5 +689,44 @@ describe('maker probe v3.3 - Binance early warning', () => {
     h.engine.onLeaderTop({ bid: 1.3709, ask: 1.3711 }) // warning pulls bids; our ask is still up
     h.engine.onOwnFill(h.fill({ symbol: 'XRPUSD1', orderId: ask.orderId, tradeId: 'w1', side: 'SELL', price: ask.price, qty: ask.origQty }))
     expect(h.engine.summary().totals).toMatchObject({ fillsWithin1sOfWarning: 1 })
+  })
+})
+
+describe('quote size', () => {
+  it('$2 keeps every limit exactly as before', () => {
+    expect(scaledToOrderSize(DEFAULT_V3, 2)).toEqual(DEFAULT_V3)
+  })
+
+  it('size-based limits scale with the quote size; the loss limit stays fixed', () => {
+    const c = scaledToOrderSize(DEFAULT_V3, 10)
+    expect(c).toMatchObject({
+      orderUsd: 10,
+      maxExposureUsd: 15,
+      maxHedgeUsd: 25,
+      rebalanceLowUsd: 12.5,
+      rebalanceTargetUsd: 22.5,
+      usdtLowUsd: 22.5,
+      usdtTargetUsd: 27.5,
+      rebalanceMaxOrderUsd: 30,
+      rebalanceMaxTotalUsd: 300,
+      lossLimitUsd: DEFAULT_V3.lossLimitUsd,
+    })
+    // small sizes never go below the original floors
+    expect(scaledToOrderSize(DEFAULT_V3, 1.5)).toMatchObject({ maxExposureUsd: 3, maxHedgeUsd: 5, rebalanceMaxOrderUsd: 6, rebalanceMaxTotalUsd: 60 })
+  })
+
+  it('refuses sizes outside $1.5-$50', () => {
+    expect(() => scaledToOrderSize(DEFAULT_V3, 1)).toThrow(/1.5-\$50/)
+    expect(() => scaledToOrderSize(DEFAULT_V3, 60)).toThrow()
+  })
+
+  it('quotes at the chosen size: $10 ≈ 7.29 XRP on XRPUSD1', async () => {
+    const { orderUsd, maxExposureUsd, maxHedgeUsd, rebalanceLowUsd, rebalanceTargetUsd, usdtLowUsd, usdtTargetUsd } = scaledToOrderSize(DEFAULT_V3, 10)
+    const { ex, run } = setup({ orderUsd, maxExposureUsd, maxHedgeUsd, rebalanceLowUsd, rebalanceTargetUsd, usdtLowUsd, usdtTargetUsd })
+    ex.balances = { USD1: 40, USDC: 40, XRP: 40, USDT: 40 }
+    await run(1)
+    const bid = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    expect(Number(bid.price) * Number(bid.quantity)).toBeGreaterThan(9.9)
+    expect(Number(bid.price) * Number(bid.quantity)).toBeLessThanOrEqual(10.01)
   })
 })
