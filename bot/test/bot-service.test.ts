@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ServerEventSchema, type ServerEvent } from '@xrp/shared'
 import { BotService, type ChildHandle, type LaunchSpec, type RunExit } from '../tools/bot-service.js'
 import { DashboardServer } from '../tools/dashboard-server.js'
+import type { AccountRead } from '../tools/holdings.js'
 import type { DashboardState } from '../tools/maker-probe-v3.js'
 
 const TOKEN = 'svc-token'
@@ -102,7 +103,7 @@ describe('bot service', () => {
     for (const r of runs.splice(0)) await r.dash?.stop()
   })
 
-  async function setup(over: { token?: string | null; allowLive?: boolean } = {}) {
+  async function setup(over: { token?: string | null; allowLive?: boolean; readAccount?: (() => Promise<AccountRead>) | null } = {}) {
     const childPort = await freePort()
     const launched: LaunchSpec[] = []
     let stopRequests = 0
@@ -128,6 +129,8 @@ describe('bot service', () => {
       log: () => {},
       retryMs: 50,
       adoptedGoneMs: 300,
+      readAccount: over.readAccount ?? null,
+      holdingsEveryMs: 50,
     })
     const port = await service.start()
     const base = `http://127.0.0.1:${port}`
@@ -136,10 +139,10 @@ describe('bot service', () => {
     return { base, post, launched, childPort, stops: () => stopRequests, stopPending: () => stopPending }
   }
 
-  it('on connect: hello and an idle service state', async () => {
+  it('on connect: hello, an idle service state and the holdings', async () => {
     const { base } = await setup()
-    const evs = await collect(base, (e) => e.length >= 2)
-    expect(evs.map((e) => e.type)).toEqual(['hello', 'service'])
+    const evs = await collect(base, (e) => e.length >= 3)
+    expect(evs.map((e) => e.type)).toEqual(['hello', 'service', 'holdings'])
     expect(evs[1]).toMatchObject({ state: 'idle', allowLive: false, commandsEnabled: true, run: null, lastRun: null })
   })
 
@@ -218,5 +221,30 @@ describe('bot service', () => {
     expect(launches).toBe(0) // never restarted
     await orphan.stop()
     await until(() => service!.state === 'idle')
+  })
+
+  it('holdings: read on a timer, idle or running; the reading at a run start is the baseline for the change', async () => {
+    let usdt = 5
+    let reads = 0
+    const readAccount = async (): Promise<AccountRead> => {
+      reads++
+      return { ts: Date.now(), balances: { XRP: { free: 3, locked: 1.5 }, USDT: { free: usdt, locked: 0 } }, prices: { XRP: 1.4, USDT: 1, USD1: 1, USDC: 1 } }
+    }
+    const { base, post } = await setup({ readAccount })
+    const idle = await collect(base, (evs) => evs.some((e) => e.type === 'holdings' && e.ts > 0))
+    const h = idle.find((e) => e.type === 'holdings' && e.ts > 0)
+    expect(h).toMatchObject({ since: null, changeUsd: null, assets: expect.arrayContaining([expect.objectContaining({ asset: 'XRP', total: '4.500000' })]) })
+    expect((await post({ cmd: 'start', mode: 'paper' })).status).toBe(200)
+    usdt = 5.25
+    const seen = await collect(base, (evs) => evs.some((e) => e.type === 'holdings' && e.changeUsd !== null && Number(e.changeUsd) > 0.2))
+    const last = seen.filter((e) => e.type === 'holdings').at(-1)
+    expect(last).toMatchObject({ changeUsd: '0.2500', since: expect.any(Number) })
+    expect(reads).toBeGreaterThanOrEqual(2)
+  })
+
+  it('holdings without keys: the stream says why', async () => {
+    const { base } = await setup()
+    const evs = await collect(base, (e) => e.some((x) => x.type === 'holdings'))
+    expect(evs.find((e) => e.type === 'holdings')).toMatchObject({ ts: 0, error: expect.stringContaining('no MEXC API keys') })
   })
 })

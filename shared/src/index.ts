@@ -373,6 +373,36 @@ export const ServiceEventSchema = z.object({
   lastRun: ServiceLastRunSchema.nullable(),
 })
 
+/** One coin in the MEXC account. `change`: total now minus total at the baseline (null without one). */
+export const HoldingSchema = z.object({
+  asset: z.string(),
+  free: DecimalStringSchema,
+  /** Locked in open orders (the bot's resting quotes). */
+  locked: DecimalStringSchema,
+  total: DecimalStringSchema,
+  /** ≈ USD value of the total (USDT counted as $1; null when no price). */
+  usd: DecimalStringSchema.nullable(),
+  change: DecimalStringSchema.nullable(),
+})
+
+/**
+ * What the account holds, read by the bot service every few seconds, with or without a run (read-only). The baseline
+ * is the reading taken when the latest run started; `changeUsd` values the coin changes at current prices, so XRP's
+ * own price moves are left out.
+ */
+export const HoldingsEventSchema = z.object({
+  type: z.literal('holdings'),
+  /** When the balances were read (0 = never). */
+  ts: z.number().int(),
+  assets: z.array(HoldingSchema),
+  totalUsd: DecimalStringSchema.nullable(),
+  changeUsd: DecimalStringSchema.nullable(),
+  /** When the baseline was read (null = no run started yet). */
+  since: z.number().int().nullable(),
+  /** Why the latest reading failed (the last good values stay), or why there are no readings. */
+  error: z.string().nullable(),
+})
+
 export const ServerEventSchema = z.discriminatedUnion('type', [
   HelloEventSchema,
   SnapshotEventSchema,
@@ -388,6 +418,7 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
   ProbeHistoryEventSchema,
   ServiceEventSchema,
   ProbeOrderEventSchema,
+  HoldingsEventSchema,
 ])
 
 export type HelloEvent = z.infer<typeof HelloEventSchema>
@@ -409,6 +440,8 @@ export type ProbeSample = z.infer<typeof ProbeSampleSchema>
 export type ServiceRun = z.infer<typeof ServiceRunSchema>
 export type ServiceLastRun = z.infer<typeof ServiceLastRunSchema>
 export type ServiceEvent = z.infer<typeof ServiceEventSchema>
+export type Holding = z.infer<typeof HoldingSchema>
+export type HoldingsEvent = z.infer<typeof HoldingsEventSchema>
 export type ServerEvent = z.infer<typeof ServerEventSchema>
 export type ServerEventType = ServerEvent['type']
 

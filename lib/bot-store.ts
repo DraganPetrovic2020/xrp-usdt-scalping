@@ -1,7 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
-import type { HelloEvent, LogEvent, OwnFillEvent, ProbeOrderEvent, ProbeSample, ProbeSnapshotEvent, RoundTripEvent, ServerEvent, ServiceEvent } from '@xrp/shared'
+import type { HelloEvent, HoldingsEvent, LogEvent, OwnFillEvent, ProbeOrderEvent, ProbeSample, ProbeSnapshotEvent, RoundTripEvent, ServerEvent, ServiceEvent } from '@xrp/shared'
 
 /** `open`: events are flowing. `stale`: connected but no snapshot for a while. `down`: no connection to the bot. */
 export type Link = 'connecting' | 'open' | 'stale' | 'down'
@@ -50,6 +50,8 @@ interface BotState {
   hello: HelloEvent | null
   /** The bot service: idle / starting / running / stopping, current and last run. */
   service: ServiceEvent | null
+  /** What the MEXC account holds (read by the service, with or without a run). */
+  holdings: HoldingsEvent | null
   /** The latest snapshot of the current (or, when idle, the last) run. */
   probe: ProbeSnapshotEvent | null
   /** About one per second, for the per-pair charts (newest last). */
@@ -75,6 +77,7 @@ export const useBot = create<BotState>((set) => ({
   link: 'connecting',
   hello: null,
   service: null,
+  holdings: null,
   probe: null,
   samples: [],
   roundTrips: [],
@@ -92,6 +95,8 @@ export const useBot = create<BotState>((set) => ({
         case 'service':
           // The service is the heartbeat while no run is active, so it also keeps the link "open".
           return { service: ev, link: 'open', lastEventAt: now }
+        case 'holdings':
+          return { holdings: ev, lastEventAt: now }
         case 'probeHistory':
           // A (re)connect: the bot's backlog replaces whatever we had.
           return {

@@ -117,6 +117,7 @@ In the dashboard: **PAPER**, Max h 1, START → CONFIRM. Check:
 | Quotes placed / cancelled | roughly 5–15 placements per minute, not hundreds |
 | Momentum guard / early warnings | some per minute, not constantly |
 | `top` on the VPS | CPU well below 50 %, memory steady |
+| Holdings panel | "read 0–3 s ago"; no red or yellow error line (needs the API key in `bot/.env`) |
 
 ## Step 8: Phase 3, live verdict runs
 

@@ -15,7 +15,6 @@ export function RiskPanel({ className }: { className?: string }) {
   }
   const t = probe.totals
   const expUsd = num(probe.exposure.usd) ?? 0
-  const balances = Object.entries(probe.balances).sort(([a], [b]) => a.localeCompare(b))
   return (
     <Panel title="Exposure & hedge" className={cn('overflow-auto', className)}>
       <dl className="flex flex-col">
@@ -55,19 +54,6 @@ export function RiskPanel({ className }: { className?: string }) {
           {t.placements} / {t.cancels ?? '—'}
         </Row>
       </dl>
-      <h3 className="mb-1 mt-3 text-[10px] uppercase tracking-wide text-[#7d8590]">Free balances</h3>
-      {balances.length === 0 ? (
-        <p className="text-xs text-[#7d8590]">{probe.mode === 'paper' ? 'Paper run: no account balances.' : 'Not read yet.'}</p>
-      ) : (
-        <dl className="grid grid-cols-2 gap-x-4 font-mono text-xs">
-          {balances.map(([asset, v]) => (
-            <div key={asset} className="flex justify-between border-b border-[#21262d] py-1">
-              <dt className="text-[#7d8590]">{asset}</dt>
-              <dd className="tabular-nums text-[#e6edf3]">{fmt(v, asset === 'XRP' ? 2 : 2)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
     </Panel>
   )
 }

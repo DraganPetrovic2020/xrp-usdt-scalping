@@ -3,8 +3,11 @@
  *
  *   cd bot && node --import tsx tools/bot-service.ts
  *
- *   GET  /bot/stream    SSE: `hello`, `service` (state, allowLive, current/last run), then — while a run is active —
- *                       everything the run itself streams (its own `hello` is dropped), relayed per dashboard client.
+ *   GET  /bot/stream    SSE: `hello`, `service` (state, allowLive, current/last run), `holdings`, then — while a run is
+ *                       active — everything the run itself streams (its own `hello` is dropped), relayed per client.
+ *
+ * Holdings: with MEXC keys in bot/.env, the account (free + locked per coin, ≈ USD) is read every 3 s, idle or running
+ * (read-only: GET /api/v3/account and public prices). The reading at a run's start is the baseline for "change".
  *   POST /bot/command   Bearer BOT_CONTROL_TOKEN.  {"cmd":"start","mode":"paper"|"live","hours"?,"roundTrips"?}  {"cmd":"stop"}
  *
  * Safety:
@@ -26,6 +29,8 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { CommandSchema, PROTOCOL_VERSION, type CommandResult, type ServiceEvent, type ServiceLastRun, type ServiceRun } from '@xrp/shared'
 import { fail, json, readBody, sse, tokenMatches } from './dashboard-server.js'
+import { accountReader, toHoldingsEvent, type AccountRead } from './holdings.js'
+import { measureServerOffset, SignedClient } from './maker-probe.js'
 
 export interface LaunchSpec {
   live: boolean
@@ -62,11 +67,18 @@ export interface ServiceOptions {
   retryMs?: number
   /** An adopted run is considered gone after this long unreachable (ms). */
   adoptedGoneMs?: number
+  /** Reads the account (read-only); null = no keys, no holdings. */
+  readAccount?: (() => Promise<AccountRead>) | null
+  /** Holdings refresh interval (ms). */
+  holdingsEveryMs?: number
 }
 
 export const DEFAULT_HOURS = 4
 export const DEFAULT_ROUND_TRIPS = 30
 export const DEFAULT_ORDER_USD = 2
+export const HOLDINGS_EVERY_MS = 3_000
+/** A reading older than this is not used as a run's baseline: the next one is. */
+const BASELINE_MAX_AGE_MS = 10_000
 
 type State = ServiceEvent['state']
 
@@ -80,6 +92,12 @@ export class BotService {
   private readonly clients = new Set<ServerResponse>()
   private timers: NodeJS.Timeout[] = []
   private closed = false
+  private holdingsNow: AccountRead | null = null
+  private holdingsStart: AccountRead | null = null
+  /** Take the next reading as the baseline (a run started without a fresh one). */
+  private baselinePending = false
+  private holdingsError: string | null = null
+  private holdingsTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly o: ServiceOptions) {}
 
@@ -104,8 +122,11 @@ export class BotService {
         this.broadcastService()
       }, 2_000),
     )
+    if (this.o.readAccount) void this.pollHoldings()
+    else this.holdingsError = 'no MEXC API keys in bot/.env: holdings are not read'
     const hello = await this.childHello(this.retryMs * 2)
     if (hello) {
+      this.markBaseline()
       const runId = ++this.runId
       this.run = { mode: hello.mode, hours: 0, roundTrips: 0, startedAt: Date.now(), pid: null, adopted: true }
       this.state = 'running'
@@ -118,6 +139,7 @@ export class BotService {
   async close(): Promise<void> {
     this.closed = true
     this.timers.forEach((t) => clearInterval(t))
+    if (this.holdingsTimer) clearTimeout(this.holdingsTimer)
     for (const c of this.clients) c.end()
     this.clients.clear()
     this.server?.closeAllConnections()
@@ -135,6 +157,39 @@ export class BotService {
     return { type: 'service', state: this.state, allowLive: this.o.allowLive, commandsEnabled: this.o.token !== null, run: this.run, lastRun: this.lastRun }
   }
 
+  holdingsEvent() {
+    return toHoldingsEvent(this.holdingsNow, this.holdingsStart, this.holdingsError)
+  }
+
+  /* ---------- holdings ---------- */
+
+  /** One reading, then the next one after the interval (never two at once). */
+  private async pollHoldings(): Promise<void> {
+    try {
+      this.holdingsNow = await this.o.readAccount!()
+      if (this.holdingsError) this.o.log('holdings: account readable again')
+      this.holdingsError = null
+      if (this.baselinePending) {
+        this.holdingsStart = this.holdingsNow
+        this.baselinePending = false
+      }
+    } catch (err) {
+      const msg = `could not read the account: ${err instanceof Error ? err.message : String(err)}`
+      if (msg !== this.holdingsError) this.o.log(`holdings: ${msg}`)
+      this.holdingsError = msg
+    }
+    if (this.closed) return
+    this.broadcast(this.holdingsEvent())
+    this.holdingsTimer = setTimeout(() => void this.pollHoldings(), this.o.holdingsEveryMs ?? HOLDINGS_EVERY_MS)
+  }
+
+  /** A run starts: the latest reading is the baseline if it is fresh, else the next one. */
+  private markBaseline(): void {
+    const fresh = this.holdingsNow && Date.now() - this.holdingsNow.ts <= BASELINE_MAX_AGE_MS
+    this.holdingsStart = fresh ? this.holdingsNow : null
+    this.baselinePending = !fresh
+  }
+
   /* ---------- commands ---------- */
 
   startRun(cmd: { mode: 'paper' | 'live'; hours?: number; roundTrips?: number; orderUsd?: number }): { status: number; result: CommandResult } {
@@ -150,6 +205,7 @@ export class BotService {
       return { status: 500, result: fail(`could not start the run: ${String(err)}`) }
     }
     const runId = ++this.runId
+    this.markBaseline()
     this.child = child
     this.run = { mode: cmd.mode, hours, roundTrips, orderUsd, startedAt: Date.now(), pid: child.pid, adopted: false }
     this.state = 'starting'
@@ -252,7 +308,11 @@ export class BotService {
   /* ---------- HTTP ---------- */
 
   private broadcastService(): void {
-    const frame = sse(this.serviceEvent())
+    this.broadcast(this.serviceEvent())
+  }
+
+  private broadcast(ev: Parameters<typeof sse>[0]): void {
+    const frame = sse(ev)
     for (const c of this.clients) c.write(frame)
   }
 
@@ -267,6 +327,7 @@ export class BotService {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
     res.write(sse({ type: 'hello', v: PROTOCOL_VERSION, botVersion: 'bot-service', mode: this.run?.mode ?? 'paper', halted: false }))
     res.write(sse(this.serviceEvent()))
+    res.write(sse(this.holdingsEvent()))
     this.clients.add(res)
     const ac = new AbortController()
     res.on('close', () => {
@@ -406,6 +467,22 @@ async function main(): Promise<void> {
   const childPort = process.env.SERVICE_CHILD_PORT ? Number(process.env.SERVICE_CHILD_PORT) : 8788
   const token = process.env.BOT_CONTROL_TOKEN || null
   const allowLive = process.env.ALLOW_LIVE === 'true'
+  // Holdings: read-only account reads with the same key as the runs (clock offset re-measured, MEXC checks timestamps).
+  let readAccount: (() => Promise<AccountRead>) | null = null
+  const apiKey = process.env.MEXC_API_KEY
+  const apiSecret = process.env.MEXC_API_SECRET
+  if (apiKey && apiSecret) {
+    const signed = new SignedClient({ apiKey, apiSecret })
+    const syncClock = () =>
+      measureServerOffset()
+        .then(({ offsetMs, rttMs }) => {
+          if (rttMs < 1_000) signed.setTimeOffset(offsetMs)
+        })
+        .catch(() => {})
+    await syncClock()
+    setInterval(() => void syncClock(), 5 * 60_000).unref()
+    readAccount = accountReader(signed)
+  }
   const service = new BotService({
     port,
     childPort,
@@ -415,10 +492,12 @@ async function main(): Promise<void> {
     requestChildStop: () => writeFileSync(STOP_FILE, ''),
     clearChildStop: () => rmSync(STOP_FILE, { force: true }),
     log,
+    readAccount,
   })
   const bound = await service.start()
   log(`bot service on http://127.0.0.1:${bound} — live starts ${allowLive ? 'ALLOWED (ALLOW_LIVE=true)' : 'disabled (ALLOW_LIVE is not true)'}; commands ${token ? 'enabled' : 'DISABLED (no BOT_CONTROL_TOKEN in bot/.env)'}`)
   log('the service never starts a run by itself: use the dashboard (or POST /bot/command)')
+  log(readAccount ? `holdings: reading the account every ${HOLDINGS_EVERY_MS / 1000} s (read-only)` : 'holdings: no MEXC API keys in bot/.env, not shown')
 
   let interrupts = 0
   const onSignal = async () => {
