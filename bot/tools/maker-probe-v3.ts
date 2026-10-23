@@ -197,7 +197,6 @@ export interface V3Config {
   maxExposureUsd: number
   maxExposureMs: number
   lossLimitUsd: number
-  maxFilledUsd: number
   feeGuardEveryMs: number
   myTradesPollMs: number
   reconcileMs: number
@@ -251,7 +250,6 @@ export const DEFAULT_V3: V3Config = {
   maxExposureUsd: 3,
   maxExposureMs: 10_000,
   lossLimitUsd: 1,
-  maxFilledUsd: 200,
   feeGuardEveryMs: 30 * 60_000,
   myTradesPollMs: 5_000,
   reconcileMs: 15_000,
@@ -1042,7 +1040,6 @@ export class MakerProbeV3 {
       if (streak >= this.cfg.maxErrorStreakMs) this.requestStop(`errors persisted ${(streak / 1000).toFixed(0)} s: ${msg}`)
     }
     if (this.realizedUsd < -this.cfg.lossLimitUsd) this.requestStop(`loss limit: realised ${this.realizedUsd.toFixed(4)} USD < −${this.cfg.lossLimitUsd}`)
-    if (this.filledUsd >= this.cfg.maxFilledUsd) this.requestStop(`cumulative filled notional $${this.filledUsd.toFixed(2)} ≥ cap $${this.cfg.maxFilledUsd}`)
     if (this.cfg.targetRoundTrips > 0 && this.roundTrips.length >= this.cfg.targetRoundTrips) this.requestStop(`round-trip target reached (${this.roundTrips.length})`)
     if (t - this.startedAt >= this.cfg.durationMs) this.requestStop('duration elapsed')
     if (t - this.lastStatus >= this.cfg.statusEveryMs) {
@@ -1452,7 +1449,7 @@ export class MakerProbeV3 {
     const lat = [...this.cancelLatencies].sort((a, b) => a - b)
     const meanPnlBps = mean(rts.map((r) => r.pnlBps))
     const totalRtPnl = rts.reduce((s, r) => s + r.pnlUsd, 0)
-    const complete = this.stopReason === 'duration elapsed' || this.stopReason.startsWith('round-trip target reached') || this.stopReason.startsWith('cumulative filled')
+    const complete = this.stopReason === 'duration elapsed' || this.stopReason.startsWith('round-trip target reached')
     const kill: string[] = []
     if (rts.length < this.cfg.minRoundTrips) kill.push(`round trips ${rts.length} < ${this.cfg.minRoundTrips}`)
     if (meanPnlBps === null || meanPnlBps <= 0) kill.push(`mean P&L ${meanPnlBps === null ? 'n/a' : meanPnlBps.toFixed(2)} bps ≤ 0`)
