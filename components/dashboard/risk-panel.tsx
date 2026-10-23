@@ -30,7 +30,7 @@ export function RiskPanel({ className }: { className?: string }) {
           </Row>
         )}
         {probe.guard && (
-          <Row label="Momentum guard">
+          <Row label={probe.guard.momentumOn === false ? 'Early warning' : 'Momentum guard'}>
             <span style={{ color: probe.guard.bidsOffMs || probe.guard.asksOffMs ? COLORS.yellow : COLORS.text }} title="Pulls our quotes on the side about to be run over when XRPUSDT moves fast">
               {probe.guard.bidsOffMs > 0
                 ? `bids off ${Math.ceil(probe.guard.bidsOffMs / 1000)} s`
@@ -39,7 +39,8 @@ export function RiskPanel({ className }: { className?: string }) {
                   : 'ready'}
               <span className="text-[#7d8590]">
                 {' '}
-                · {probe.guard.triggers}×{probe.guard.leaderTriggers !== undefined ? ` · early ${probe.guard.leaderTriggers}×` : ''}
+                · {probe.guard.momentumOn === false ? 'guard off' : `${probe.guard.triggers}×`}
+                {probe.guard.leaderTriggers !== undefined ? ` · early ${probe.guard.leaderTriggers}×` : ''}
               </span>
             </span>
           </Row>

@@ -52,6 +52,7 @@ function RunControls() {
   const [roundTrips, setRoundTrips] = useState(30)
   const [hours, setHours] = useState(4)
   const [orderUsd, setOrderUsd] = useState(2)
+  const [guard, setGuard] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -111,7 +112,7 @@ function RunControls() {
         confirming === 'start' ? (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#21262d] px-2 py-1" role="group" aria-label="Confirm start">
             <span className={cn('max-w-80 text-xs', mode === 'live' ? 'font-bold text-[#f85149]' : 'text-[#e6edf3]')}>
-              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} ${orderUsd} per quote, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
+              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} ${orderUsd} per quote, momentum guard {guard ? 'ON' : 'off'}, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
             </span>
             {mode === 'live' && (
               <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
@@ -127,7 +128,7 @@ function RunControls() {
             )}
             <button
               type="button"
-              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
+              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd, guard), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
               disabled={busy || (mode === 'live' && typed !== 'LIVE')}
               autoFocus={mode !== 'live'}
               className={cn(big, mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]')}
@@ -164,6 +165,25 @@ function RunControls() {
             <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={1000} step={1} />
             <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={24} step={0.5} />
             <NumberField label="Size $" value={orderUsd} onChange={setOrderUsd} min={1.5} max={50} step={0.5} />
+            <span
+              className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]"
+              title="Momentum guard: when XRPUSDT moves ≥ 2 bps within 1 s, pull our quotes on the side about to be hit for 2 s"
+            >
+              Guard
+              <button
+                type="button"
+                role="switch"
+                aria-checked={guard}
+                aria-label="Momentum guard"
+                onClick={() => setGuard((g) => !g)}
+                className={cn(
+                  'rounded px-2 py-1 font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]',
+                  guard ? 'bg-[#d29922] text-[#0d1117]' : 'border border-[#21262d] text-[#7d8590] hover:text-[#e6edf3]',
+                )}
+              >
+                {guard ? 'ON' : 'OFF'}
+              </button>
+            </span>
             <button
               type="button"
               onClick={() => (setError(null), setConfirming('start'))}
@@ -235,6 +255,7 @@ export function TopBar() {
           <span className={cn('rounded px-2 py-0.5 font-mono text-[11px] font-bold', mode === 'live' ? 'bg-[#da3633]/20 text-[#f85149]' : 'bg-[#58a6ff]/15 text-[#58a6ff]')}>
             {mode === 'live' ? 'LIVE — REAL ORDERS' : 'PAPER'}
             {service?.run?.orderUsd !== undefined && ` · $${service.run.orderUsd}/quote`}
+            {service?.run?.guard !== undefined && ` · guard ${service.run.guard ? 'on' : 'off'}`}
             {service?.run?.adopted && ' (adopted)'}
           </span>
         )}

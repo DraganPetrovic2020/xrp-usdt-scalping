@@ -6,7 +6,7 @@ import type { V2Pair } from '../tools/maker-probe-v2.js'
 import { ServerEventSchema } from '@xrp/shared'
 import { toProbeEvent } from '../tools/dashboard-server.js'
 import { SignedClient } from '../tools/maker-probe.js'
-import { DEFAULT_V3, MakerProbeV3, mexcV3Exchange, scaledToOrderSize, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
+import { DEFAULT_V3, GUARD_ON_BPS, MakerProbeV3, mexcV3Exchange, scaledToOrderSize, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
 
 const XRPUSD1: V2Pair = { symbol: 'XRPUSD1', base: 'XRP', quote: 'USD1', baseLeg: 'XRPUSDT', quoteLeg: 'USD1USDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
 const XRPUSDC: V2Pair = { symbol: 'XRPUSDC', base: 'XRP', quote: 'USDC', baseLeg: 'XRPUSDT', quoteLeg: 'USDCUSDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
@@ -558,17 +558,28 @@ describe('maker probe - 10 ms prices and momentum guard', () => {
   }
   const count = (h: ReturnType<typeof setup>, side: 'BUY' | 'SELL') => h.ex.placed.filter((p) => p.side === side).length
 
-  it('current settings: 10 ms prices, 10 bps quotes (cancel < 5), guard 2 bps / 1 s / 5 s, spread rule 8 bps', () => {
+  it('current settings: 10 ms prices, 10 bps quotes (cancel < 5), spread rule 8 bps; momentum guard OFF, switch = 2 bps / 1 s / 2 s', () => {
     expect(DEFAULT_V3).toMatchObject({
       feedInterval: '10ms',
       marginBps: 10,
       cancelEdgeBps: 5,
       tooFarEdgeBps: 20,
-      guardMoveBps: 2,
+      guardMoveBps: 0,
       guardWindowMs: 1_000,
-      guardPauseMs: 5_000,
+      guardPauseMs: 2_000,
       minMarketSpreadBps: 8,
     })
+    expect(GUARD_ON_BPS).toBe(2)
+  })
+
+  it('guard off (default): a fast XRP move triggers no guard', async () => {
+    const h = setup({ guardMoveBps: DEFAULT_V3.guardMoveBps })
+    const step = stepper(h)
+    await step(3)
+    await step(1, 1.3683, 1.3685) // −22 bps
+    expect(h.logs.some((l) => l.startsWith('GUARD:'))).toBe(false)
+    expect(h.engine.summary().totals.guardTriggers).toBe(0)
+    expect(h.engine.dashboardState().guard.momentumOn).toBe(false)
   })
 
   it('subscribes to the 10 ms streams', () => {
@@ -576,8 +587,8 @@ describe('maker probe - 10 ms prices and momentum guard', () => {
     expect(h.engine.channels().every((c) => c.includes('@10ms@'))).toBe(true)
   })
 
-  it('guard: XRP falling ≥ 2 bps in 1 s pulls our bids at once and keeps them off 5 s; asks keep quoting', async () => {
-    const h = setup({ guardMoveBps: 2 })
+  it('guard on: XRP falling ≥ 2 bps in 1 s pulls our bids at once and keeps them off 2 s; asks keep quoting', async () => {
+    const h = setup({ guardMoveBps: GUARD_ON_BPS, guardPauseMs: DEFAULT_V3.guardPauseMs })
     const step = stepper(h)
     await step(3)
     const openBids = [...h.ex.open.values()].filter((o) => o.side === 'BUY').map((o) => o.clientOrderId)
@@ -587,10 +598,11 @@ describe('maker probe - 10 ms prices and momentum guard', () => {
     expect(h.logs.filter((l) => l.startsWith('GUARD: XRP falling'))).toHaveLength(1)
     expect(h.ex.cancelled).toEqual(expect.arrayContaining(openBids))
     const bidsAfterDrop = count(h, 'BUY')
-    await step(3, 1.3683, 1.3685) // still inside the 5 s pause
+    expect(h.engine.dashboardState().guard.momentumOn).toBe(true)
+    await step(1, 1.3683, 1.3685) // still inside the 2 s pause
     expect(count(h, 'BUY')).toBe(bidsAfterDrop)
     expect(count(h, 'SELL')).toBeGreaterThan(sellsBefore) // asks re-quoted at the new fair
-    await step(3, 1.3683, 1.3685) // pause over
+    await step(2, 1.3683, 1.3685) // pause over
     expect(count(h, 'BUY')).toBeGreaterThan(bidsAfterDrop)
     expect(h.engine.summary().totals.guardTriggers).toBe(1)
   })

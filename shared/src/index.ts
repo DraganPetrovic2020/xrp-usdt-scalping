@@ -239,6 +239,8 @@ export const ProbeSnapshotEventSchema = z.object({
       triggers: z.number().int().nonnegative(),
       /** v3.3 Binance early warnings. Optional: older bots omit it. */
       leaderTriggers: z.number().int().nonnegative().optional(),
+      /** The momentum guard switch is on (off by default). Optional: older bots omit it (it was always on). */
+      momentumOn: z.boolean().optional(),
     })
     .optional(),
   /** Free balances by asset as last read from the exchange (empty in paper mode). */
@@ -349,6 +351,8 @@ export const ServiceRunSchema = z.object({
   adopted: z.boolean(),
   /** USD per quote (optional: older services omit it). */
   orderUsd: z.number().optional(),
+  /** Momentum guard switch (optional: older services omit it). */
+  guard: z.boolean().optional(),
 })
 
 export const ServiceLastRunSchema = z.object({
@@ -459,6 +463,8 @@ export const CommandSchema = z.discriminatedUnion('cmd', [
     roundTrips: z.number().int().min(0).max(1000).optional(),
     /** USD per quote ($1.5-$50; default $2). Size-based limits scale with it; the loss limit does not. */
     orderUsd: z.number().min(1.5).max(50).optional(),
+    /** Momentum guard switch (2 bps / 2 s); default off. */
+    guard: z.boolean().optional(),
   }),
   z.object({ cmd: z.literal('stop') }),
   /** Rejected while a position is open, or when switching to live without ALLOW_LIVE=true. */

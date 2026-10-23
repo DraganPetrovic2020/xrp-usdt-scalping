@@ -8,7 +8,8 @@
  *
  * Holdings: with MEXC keys in bot/.env, the account (free + locked per coin, ≈ USD) is read every 3 s, idle or running
  * (read-only: GET /api/v3/account and public prices). The reading at a run's start is the baseline for "change".
- *   POST /bot/command   Bearer BOT_CONTROL_TOKEN.  {"cmd":"start","mode":"paper"|"live","hours"?,"roundTrips"?}  {"cmd":"stop"}
+ *   POST /bot/command   Bearer BOT_CONTROL_TOKEN.  {"cmd":"start","mode":"paper"|"live","hours"?,"roundTrips"?,"orderUsd"?,"guard"?}
+ *                       {"cmd":"stop"}
  *
  * Safety:
  *   - live starts need ALLOW_LIVE=true in bot/.env; every command needs the token; one run at a time;
@@ -37,6 +38,8 @@ export interface LaunchSpec {
   hours: number
   roundTrips: number
   orderUsd: number
+  /** Momentum guard switch (--guard). */
+  guard: boolean
   childPort: number
 }
 
@@ -192,24 +195,25 @@ export class BotService {
 
   /* ---------- commands ---------- */
 
-  startRun(cmd: { mode: 'paper' | 'live'; hours?: number; roundTrips?: number; orderUsd?: number }): { status: number; result: CommandResult } {
+  startRun(cmd: { mode: 'paper' | 'live'; hours?: number; roundTrips?: number; orderUsd?: number; guard?: boolean }): { status: number; result: CommandResult } {
     if (this.state !== 'idle') return { status: 409, result: fail(`a run is already ${this.state}`) }
     if (cmd.mode === 'live' && !this.o.allowLive) return { status: 403, result: fail('live trading is disabled: set ALLOW_LIVE=true in bot/.env and restart the service') }
     const hours = cmd.hours ?? DEFAULT_HOURS
     const roundTrips = cmd.roundTrips ?? DEFAULT_ROUND_TRIPS
     const orderUsd = cmd.orderUsd ?? DEFAULT_ORDER_USD
+    const guard = cmd.guard ?? false
     let child: ChildHandle
     try {
-      child = this.o.launch({ live: cmd.mode === 'live', hours, roundTrips, orderUsd, childPort: this.o.childPort })
+      child = this.o.launch({ live: cmd.mode === 'live', hours, roundTrips, orderUsd, guard, childPort: this.o.childPort })
     } catch (err) {
       return { status: 500, result: fail(`could not start the run: ${String(err)}`) }
     }
     const runId = ++this.runId
     this.markBaseline()
     this.child = child
-    this.run = { mode: cmd.mode, hours, roundTrips, orderUsd, startedAt: Date.now(), pid: child.pid, adopted: false }
+    this.run = { mode: cmd.mode, hours, roundTrips, orderUsd, guard, startedAt: Date.now(), pid: child.pid, adopted: false }
     this.state = 'starting'
-    this.o.log(`START ${cmd.mode.toUpperCase()} run (pid ${child.pid ?? '?'}): $${orderUsd} quotes, ${roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most ${hours} h`)
+    this.o.log(`START ${cmd.mode.toUpperCase()} run (pid ${child.pid ?? '?'}): $${orderUsd} quotes, momentum guard ${guard ? 'ON' : 'off'}, ${roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most ${hours} h`)
     child.onExit((r) => this.finish(runId, r))
     this.broadcastService()
     void this.watch(runId)
@@ -406,6 +410,7 @@ export function launchProbe(spec: LaunchSpec, log: (m: string) => void): ChildHa
     String(spec.roundTrips),
     '--order-usd',
     String(spec.orderUsd),
+    ...(spec.guard ? ['--guard'] : []),
   ]
   const child = spawn(process.execPath, args, {
     cwd: BOT_ROOT,

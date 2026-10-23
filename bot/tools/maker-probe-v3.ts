@@ -10,7 +10,7 @@
  *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
  *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
  *       [--hours 4] [--round-trips 30] [--order-usd 2 ($1.5-$50; size-based limits scale with it)] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
- *       [--guard-bps 2 (0 = off)] [--early-warning-bps 2 (0 = off)] [--leader binance-spot|binance-perp] [--no-rebalance]
+ *       [--guard (momentum guard on: 2 bps / 2 s)] [--guard-bps N] [--early-warning-bps 2 (0 = off)] [--leader binance-spot|binance-perp] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
@@ -22,9 +22,12 @@
  *
  * Speed and cushion (introduced in v3.2):
  *   - prices come from the 10 ms book-ticker stream (was 100 ms): fair value reacts up to ~90 ms sooner;
- *   - momentum guard: when XRPUSDT's mid moves ≥ guardMoveBps (2) within guardWindowMs (1 s), the quotes on the side
- *     about to be run over are cancelled at once — XRP falling → our bids, rising → our asks — and that side stays off
- *     for guardPauseMs (5 s); the other side keeps quoting;
+ *   - momentum guard (OFF by default; --guard / the dashboard's Guard switch): when XRPUSDT's mid moves ≥ 2 bps
+ *     (GUARD_ON_BPS) within guardWindowMs (1 s), the quotes on the side about to be run over are cancelled at once —
+ *     XRP falling → our bids, rising → our asks — and that side stays off for guardPauseMs (2 s); the other side keeps
+ *     quoting. (2026-10-23 paper A/B, 3 h: a 2 bps move did not predict the next 5 s — 30 % continued, 35 % reversed —
+ *     so the former 5 s pause mostly cost fills: off earned +12 %, a 2 s pause +6 % vs 5 s. Paper cancels instantly,
+ *     so the value of the cancel itself during a live race is untested: hence a switch, not a deletion.)
  *   - normal quotes sit marginBps (10) from fair and are cancelled below cancelEdgeBps (5) — a wider cushion, so a fill
  *     that slips through after a move still has edge left;
  *
@@ -230,9 +233,9 @@ export const DEFAULT_V3: V3Config = {
   cancelEdgeBps: 5,
   minMarketSpreadBps: 8,
   feedInterval: '10ms',
-  guardMoveBps: 2,
+  guardMoveBps: 0, // momentum guard off by default: --guard / the dashboard switch sets GUARD_ON_BPS
   guardWindowMs: 1_000,
-  guardPauseMs: 5_000,
+  guardPauseMs: 2_000,
   leaderGuardBps: 2,
   leaderWindowMs: 200,
   leaderPauseMs: 5_000,
@@ -277,6 +280,9 @@ export const LEADER_FEEDS: Record<LeaderFeed, { label: string; url: string }> = 
   'binance-spot': { label: 'Binance spot', url: 'wss://stream.binance.com:9443/ws/xrpusdt@bookTicker' },
   'binance-perp': { label: 'Binance perp', url: 'wss://fstream.binance.com/ws/xrpusdt@bookTicker' },
 }
+
+/** Momentum guard threshold when the switch is on (bps of XRPUSDT mid within guardWindowMs). */
+export const GUARD_ON_BPS = 2
 
 /** Quote size bounds (USD per quote): MEXC's minimum order is $1, so stay clear of it after rounding. */
 export const MIN_ORDER_USD = 1.5
@@ -422,7 +428,7 @@ export interface DashboardState {
   }[]
   exposure: { xrp: number; usd: number; maxUsd: number; blocked: boolean }
   /** The momentum guard and the early warning (ms left per pulled side, trigger counts). */
-  guard: { bidsOffMs: number; asksOffMs: number; triggers: number; leaderTriggers: number }
+  guard: { bidsOffMs: number; asksOffMs: number; triggers: number; leaderTriggers: number; momentumOn: boolean }
   balances: Record<string, number>
   totals: {
     quoteFills: number
@@ -1576,7 +1582,7 @@ export class MakerProbeV3 {
         }
       }),
       exposure: { xrp: this.exposureXrp, usd: Math.abs(this.exposureXrp) * (this.hedgeMid() ?? 0), maxUsd: this.maxExposureUsdSeen, blocked: this.exposureBlocked },
-      guard: { bidsOffMs: Math.max(0, this.guardUntil.BUY - this.d.now()), asksOffMs: Math.max(0, this.guardUntil.SELL - this.d.now()), triggers: this.guardTriggers, leaderTriggers: this.leaderTriggers },
+      guard: { bidsOffMs: Math.max(0, this.guardUntil.BUY - this.d.now()), asksOffMs: Math.max(0, this.guardUntil.SELL - this.d.now()), triggers: this.guardTriggers, leaderTriggers: this.leaderTriggers, momentumOn: this.cfg.guardMoveBps > 0 },
       balances: Object.fromEntries(Object.entries(this.balances?.free ?? {}).filter(([a]) => assets.has(a))),
       totals: {
         quoteFills: t.quoteFills,
@@ -1666,6 +1672,7 @@ async function main(): Promise<void> {
       'margin-bps': { type: 'string' },
       'cancel-edge-bps': { type: 'string' },
       'min-spread-bps': { type: 'string' },
+      guard: { type: 'boolean' },
       'guard-bps': { type: 'string' },
       'early-warning-bps': { type: 'string' },
       leader: { type: 'string' },
@@ -1681,7 +1688,7 @@ async function main(): Promise<void> {
     marginBps: values['margin-bps'] ? Number(values['margin-bps']) : DEFAULT_V3.marginBps,
     cancelEdgeBps: values['cancel-edge-bps'] ? Number(values['cancel-edge-bps']) : DEFAULT_V3.cancelEdgeBps,
     minMarketSpreadBps: values['min-spread-bps'] !== undefined ? Number(values['min-spread-bps']) : DEFAULT_V3.minMarketSpreadBps,
-    guardMoveBps: values['guard-bps'] !== undefined ? Number(values['guard-bps']) : DEFAULT_V3.guardMoveBps,
+    guardMoveBps: values['guard-bps'] !== undefined ? Number(values['guard-bps']) : values.guard === true ? GUARD_ON_BPS : DEFAULT_V3.guardMoveBps,
     leaderGuardBps: values['early-warning-bps'] !== undefined ? Number(values['early-warning-bps']) : DEFAULT_V3.leaderGuardBps,
     leaderFeed: values.leader === undefined ? DEFAULT_V3.leaderFeed : values.leader === 'binance-perp' || values.leader === 'binance-spot' ? values.leader : (() => { throw new Error(`--leader must be binance-spot or binance-perp`) })(),
     rebalance: values['no-rebalance'] !== true,

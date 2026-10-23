@@ -95,7 +95,8 @@ Funding as before: ~4.5 XRP plus ~$14.5 in USDT/USD1/USDC (the bot checks at sta
 **v3.3, with these settings fixed in advance:**
 - **Binance early warning:** when **Binance spot** XRPUSDT's mid moves ≥ 2 bps within 200 ms, pull our quotes on the side about to be hit for 5 s (Phase 1 result: from Tokyo, Binance spot leads by 55 ms, the perpetual by 48).
 - Quotes 10 bps from fair value, cancelled below 5 (calm quoting has been removed from the code).
-- Unchanged: 10 ms prices, the MEXC momentum guard, the 8 bps spread rule.
+- Unchanged: 10 ms prices, the 8 bps spread rule.
+- *Change (2026-10-23, decided before the live run):* the **MEXC momentum guard is off by default**. It is a switch (dashboard "Guard", or `--guard`); when on it is 2 bps in 1 s → pull that side for **2 s** (was 5 s). Reason: a 3-hour paper A/B on one live feed found that a 2 bps move did not predict the next 5 s (30 % continued, 35 % reversed, median 0 bps). The 5 s pause cost fills: guard off earned +12 %, a 2 s pause +6 % vs the old setting. Paper cancels instantly, so the cancel's value in a live race is untested; that's why it is kept as a switch. Record the switch position with each run's result.
 - If the Binance feed drops, quoting pauses until it's back (no warning means no quoting).
 - *Changes before the live run (2026-10-22), from the Tokyo paper runs:*
   - Binance counts as stale only after **10 s** without data, or at once when its connection drops. It was 2 s, but Binance only sends a price when it changes, so at quiet hours the 2 s limit cancelled quotes 40 times an hour by false alarm.
