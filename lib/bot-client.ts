@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { CommandResultSchema, ServerEventSchema, type Command, type CommandResult, type Mode } from '@xrp/shared'
+import { CommandResultSchema, ServerEventSchema, type Command, type CommandResult, type Mode, type QuotePair } from '@xrp/shared'
 import { useBot } from '@/lib/bot-store'
 
 const EVENT_TYPES = ['hello', 'service', 'holdings', 'probeHistory', 'probe', 'roundTrip', 'ownFill', 'probeOrder', 'log'] as const
@@ -54,4 +54,5 @@ async function sendCommand(cmd: Command): Promise<CommandResult> {
 
 export const sendStop = () => sendCommand({ cmd: 'stop' })
 
-export const sendStart = (mode: Mode, hours: number, roundTrips: number, orderUsd: number, guard: boolean) => sendCommand({ cmd: 'start', mode, hours, roundTrips, orderUsd, guard })
+export const sendStart = (mode: Mode, hours: number, roundTrips: number, orderUsd: number, guard: boolean, pairs: QuotePair[]) =>
+  sendCommand({ cmd: 'start', mode, hours, roundTrips, orderUsd, guard, pairs })

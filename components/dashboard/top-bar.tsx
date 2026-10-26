@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Activity, Play, Power } from 'lucide-react'
-import type { Mode } from '@xrp/shared'
+import type { Mode, QuotePair } from '@xrp/shared'
 import { sendStart, sendStop } from '@/lib/bot-client'
 import { useBot, type Link } from '@/lib/bot-store'
 import { cn } from '@/lib/utils'
@@ -53,6 +53,8 @@ function RunControls() {
   const [hours, setHours] = useState(4)
   const [orderUsd, setOrderUsd] = useState(2)
   const [guard, setGuard] = useState(false)
+  const [pairs, setPairs] = useState<'both' | 'usd1'>('both')
+  const pairList: QuotePair[] = pairs === 'usd1' ? ['XRPUSD1'] : ['XRPUSD1', 'XRPUSDC']
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -112,7 +114,7 @@ function RunControls() {
         confirming === 'start' ? (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#21262d] px-2 py-1" role="group" aria-label="Confirm start">
             <span className={cn('max-w-80 text-xs', mode === 'live' ? 'font-bold text-[#f85149]' : 'text-[#e6edf3]')}>
-              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} ${orderUsd} per quote, momentum guard {guard ? 'ON' : 'off'}, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
+              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {pairList.join(' + ')}, ${orderUsd} per quote, momentum guard {guard ? 'ON' : 'off'}, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
             </span>
             {mode === 'live' && (
               <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
@@ -128,7 +130,7 @@ function RunControls() {
             )}
             <button
               type="button"
-              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd, guard), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
+              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd, guard, pairList), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
               disabled={busy || (mode === 'live' && typed !== 'LIVE')}
               autoFocus={mode !== 'live'}
               className={cn(big, mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]')}
@@ -165,6 +167,32 @@ function RunControls() {
             <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={1000} step={1} />
             <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={24} step={0.5} />
             <NumberField label="Size $" value={orderUsd} onChange={setOrderUsd} min={1.5} max={50} step={0.5} />
+            <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
+              Pairs
+              <span role="radiogroup" aria-label="Pairs" className="flex gap-0.5 rounded border border-[#21262d] p-0.5">
+                {(
+                  [
+                    ['usd1', 'USD1', 'Quote XRPUSD1 only: no USDC needed'],
+                    ['both', 'BOTH', 'Quote XRPUSD1 and XRPUSDC'],
+                  ] as const
+                ).map(([v, label, title]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={pairs === v}
+                    title={title}
+                    onClick={() => setPairs(v)}
+                    className={cn(
+                      'rounded px-1.5 py-0.5 font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]',
+                      pairs === v ? 'bg-[#58a6ff] text-[#0d1117]' : 'text-[#7d8590] hover:text-[#e6edf3]',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </span>
+            </span>
             <span
               className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]"
               title="Momentum guard: when XRPUSDT moves ≥ 2 bps within 1 s, pull our quotes on the side about to be hit for 2 s"
@@ -255,6 +283,7 @@ export function TopBar() {
           <span className={cn('rounded px-2 py-0.5 font-mono text-[11px] font-bold', mode === 'live' ? 'bg-[#da3633]/20 text-[#f85149]' : 'bg-[#58a6ff]/15 text-[#58a6ff]')}>
             {mode === 'live' ? 'LIVE — REAL ORDERS' : 'PAPER'}
             {service?.run?.orderUsd !== undefined && ` · $${service.run.orderUsd}/quote`}
+            {service?.run?.pairs !== undefined && service.run.pairs.length === 1 && ` · ${service.run.pairs[0]} only`}
             {service?.run?.guard !== undefined && ` · guard ${service.run.guard ? 'on' : 'off'}`}
             {service?.run?.adopted && ' (adopted)'}
           </span>

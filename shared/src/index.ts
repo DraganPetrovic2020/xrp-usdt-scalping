@@ -18,6 +18,10 @@ export const DecimalStringSchema = z.string().regex(/^-?\d+(\.\d+)?$/, 'expected
 export type DecimalString = z.infer<typeof DecimalStringSchema>
 
 export const ModeSchema = z.enum(['paper', 'live'])
+
+/** The thin pairs the v3 bot can quote. */
+export const QuotePairSchema = z.enum(['XRPUSD1', 'XRPUSDC'])
+export type QuotePair = z.infer<typeof QuotePairSchema>
 export type Mode = z.infer<typeof ModeSchema>
 
 /**
@@ -353,6 +357,8 @@ export const ServiceRunSchema = z.object({
   orderUsd: z.number().optional(),
   /** Momentum guard switch (optional: older services omit it). */
   guard: z.boolean().optional(),
+  /** Quoted pairs (optional: older services omit it). */
+  pairs: z.array(z.string()).optional(),
 })
 
 export const ServiceLastRunSchema = z.object({
@@ -465,6 +471,8 @@ export const CommandSchema = z.discriminatedUnion('cmd', [
     orderUsd: z.number().min(1.5).max(50).optional(),
     /** Momentum guard switch (2 bps / 2 s); default off. */
     guard: z.boolean().optional(),
+    /** Pairs to quote (default both). */
+    pairs: z.array(QuotePairSchema).min(1).optional(),
   }),
   z.object({ cmd: z.literal('stop') }),
   /** Rejected while a position is open, or when switching to live without ALLOW_LIVE=true. */

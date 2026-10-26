@@ -129,6 +129,9 @@ describe('bot service protocol', () => {
     expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', orderUsd: 5 }).success).toBe(true)
     expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', orderUsd: 1 }).success).toBe(false)
     expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', orderUsd: 51 }).success).toBe(false)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', pairs: ['XRPUSD1'] }).success).toBe(true)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', pairs: [] }).success).toBe(false)
+    expect(CommandSchema.safeParse({ cmd: 'start', mode: 'paper', pairs: ['XRPEUR'] }).success).toBe(false)
   })
 
   it('round-trips a service event', () => {

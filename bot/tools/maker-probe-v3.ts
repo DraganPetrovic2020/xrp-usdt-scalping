@@ -10,7 +10,7 @@
  *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
  *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
  *       [--hours 4] [--round-trips 30] [--order-usd 2 ($1.5-$50; size-based limits scale with it)] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
- *       [--guard (momentum guard on: 2 bps / 2 s)] [--guard-bps N] [--early-warning-bps 2 (0 = off)] [--leader binance-spot|binance-perp] [--no-rebalance]
+ *       [--pairs XRPUSD1,XRPUSDC (default both; e.g. --pairs XRPUSD1)] [--guard (momentum guard on: 2 bps / 2 s)] [--guard-bps N] [--early-warning-bps 2 (0 = off)] [--leader binance-spot|binance-perp] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
@@ -309,6 +309,18 @@ export function scaledToOrderSize(cfg: V3Config, orderUsd: number): V3Config {
 }
 
 export const V3_PAIRS = ['XRPUSD1', 'XRPUSDC']
+
+/**
+ * The pairs to quote: a comma list, a subset of V3_PAIRS (default all). Quoting, the funding check and the rebalancer
+ * follow it, so with XRPUSD1 alone no USDC is needed or bought.
+ */
+export function parsePairs(arg: string | undefined): string[] {
+  if (arg === undefined) return [...V3_PAIRS]
+  const want = [...new Set(arg.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean))]
+  const bad = want.filter((s) => !V3_PAIRS.includes(s))
+  if (want.length === 0 || bad.length > 0) throw new Error(`--pairs must be one or more of ${V3_PAIRS.join(', ')}${bad.length ? ` (unknown: ${bad.join(', ')})` : ''}`)
+  return V3_PAIRS.filter((s) => want.includes(s))
+}
 /** Symbols whose fees the fee guard checks: hedge leg, stablecoin legs, and the quoted pairs. */
 export const FEE_GUARD_SYMBOLS = ['XRPUSDT', 'USD1USDT', 'USDCUSDT', 'XRPUSD1', 'XRPUSDC']
 
@@ -1669,6 +1681,7 @@ async function main(): Promise<void> {
       live: { type: 'boolean' },
       hours: { type: 'string' },
       'order-usd': { type: 'string' },
+      pairs: { type: 'string' },
       'margin-bps': { type: 'string' },
       'cancel-edge-bps': { type: 'string' },
       'min-spread-bps': { type: 'string' },
@@ -1720,7 +1733,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const pairs = await loadPairs(fetch, V3_PAIRS)
+  const pairs = await loadPairs(fetch, parsePairs(values.pairs))
   const hedge = await loadHedgeSpec(fetch)
   if (cfg.rebalance) await checkRebalanceSymbols(fetch)
   const { offsetMs: serverOffsetMs, rttMs } = await sampleServerOffset(fetch)
@@ -1833,7 +1846,7 @@ async function main(): Promise<void> {
   )
   log(
     cfg.rebalance
-      ? `rebalancing ON: USD1/USDC < $${cfg.rebalanceLowUsd} -> $${cfg.rebalanceTargetUsd}, USDT < $${cfg.usdtLowUsd} -> $${cfg.usdtTargetUsd} via ${Object.values(REBALANCE_SYMBOLS).join('/')} (MARKET, <= $${cfg.rebalanceMaxOrderUsd}/order, <= $${cfg.rebalanceMaxTotalUsd}/run)`
+      ? `rebalancing ON: ${pairs.map((p) => p.quote).join('/')} < $${cfg.rebalanceLowUsd} -> $${cfg.rebalanceTargetUsd}, USDT < $${cfg.usdtLowUsd} -> $${cfg.usdtTargetUsd} via ${pairs.map((p) => REBALANCE_SYMBOLS[p.quote]).join('/')} (MARKET, <= $${cfg.rebalanceMaxOrderUsd}/order, <= $${cfg.rebalanceMaxTotalUsd}/run)`
       : 'rebalancing OFF (--no-rebalance)',
   )
   log(

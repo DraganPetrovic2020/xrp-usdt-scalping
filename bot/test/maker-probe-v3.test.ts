@@ -6,7 +6,7 @@ import type { V2Pair } from '../tools/maker-probe-v2.js'
 import { ServerEventSchema } from '@xrp/shared'
 import { toProbeEvent } from '../tools/dashboard-server.js'
 import { SignedClient } from '../tools/maker-probe.js'
-import { DEFAULT_V3, GUARD_ON_BPS, MakerProbeV3, mexcV3Exchange, scaledToOrderSize, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
+import { DEFAULT_V3, GUARD_ON_BPS, MakerProbeV3, mexcV3Exchange, parsePairs, scaledToOrderSize, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
 
 const XRPUSD1: V2Pair = { symbol: 'XRPUSD1', base: 'XRP', quote: 'USD1', baseLeg: 'XRPUSDT', quoteLeg: 'USD1USDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
 const XRPUSDC: V2Pair = { symbol: 'XRPUSDC', base: 'XRP', quote: 'USDC', baseLeg: 'XRPUSDT', quoteLeg: 'USDCUSDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
@@ -740,5 +740,42 @@ describe('quote size', () => {
     const bid = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
     expect(Number(bid.price) * Number(bid.quantity)).toBeGreaterThan(9.9)
     expect(Number(bid.price) * Number(bid.quantity)).toBeLessThanOrEqual(10.01)
+  })
+})
+
+describe('pair choice', () => {
+  it('--pairs: default both; a subset in the fixed order; unknown or empty refused', () => {
+    expect(parsePairs(undefined)).toEqual(['XRPUSD1', 'XRPUSDC'])
+    expect(parsePairs('XRPUSD1')).toEqual(['XRPUSD1'])
+    expect(parsePairs('xrpusdc, XRPUSD1')).toEqual(['XRPUSD1', 'XRPUSDC'])
+    expect(() => parsePairs('XRPEUR')).toThrow(/unknown: XRPEUR/)
+    expect(() => parsePairs('')).toThrow(/one or more/)
+  })
+
+  it('XRPUSD1 only: quotes only that pair and never rebalances into USDC', async () => {
+    const clock = { t: 1_760_000_000_000 }
+    const ex = new FakeV3()
+    ex.balances = { USD1: 10, USDC: 0, XRP: 10, USDT: 10 }
+    const engine = new MakerProbeV3({ ...DEFAULT_V3, live: true, minMarketSpreadBps: 0, leaderGuardBps: 0, marginBps: 5, cancelEdgeBps: 2.5, feedInterval: '100ms' }, [XRPUSD1], HEDGE, {
+      ex,
+      marketPublic: ex,
+      now: () => clock.t,
+      log: () => {},
+      event: () => {},
+      serverOffsetMs: 0,
+    })
+    engine.setPrivateUp(true, 'test')
+    for (let i = 0; i < 40; i++) {
+      engine.onTop('XRPUSDT', { bid: 1.3713, ask: 1.3715 })
+      engine.onTop('USD1USDT', { bid: 1.0002, ask: 1.00021 })
+      engine.onTop('USDCUSDT', { bid: 1.00108, ask: 1.00109 })
+      engine.onTop('XRPUSD1', { bid: 1.3689, ask: 1.3731 })
+      await engine.tick()
+      await engine.flush()
+      clock.t += 1_000
+    }
+    expect(ex.placed.length).toBeGreaterThan(0)
+    expect(ex.placed.every((p) => p.symbol === 'XRPUSD1')).toBe(true)
+    expect(ex.converts.filter((c) => c.symbol === 'USDCUSDT')).toEqual([])
   })
 })
