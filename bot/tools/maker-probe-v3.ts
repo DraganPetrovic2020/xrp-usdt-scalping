@@ -217,6 +217,7 @@ export interface V3Config {
   usdtLowUsd: number
   usdtTargetUsd: number
   rebalanceMaxOrderUsd: number
+  /** Rebalance budget per rolling 24 h (runs can last up to 7 days). */
   rebalanceMaxTotalUsd: number
   rebalanceMaxDepegBps: number
   rebalanceMaxSpreadBps: number
@@ -413,6 +414,8 @@ export interface Rebalance {
   usd: number
   /** Half-spread paid vs the pair's mid, in USD (fees are 0 on this route). */
   estCostUsd: number
+  /** When it was sent (local ms): the rebalance budget counts the last 24 h. */
+  t: number
 }
 
 /** Read-only view of the engine for the dashboard (plain numbers; the dashboard server converts them for the wire). */
@@ -1211,12 +1214,17 @@ export class MakerProbeV3 {
   }
 
   /** One conversion at most: refill the stablecoin with the largest shortfall from the one with the most to spare. */
+  /** USD converted within the last 24 h: the budget is per day, so a week-long run keeps its rebalancer. */
+  private rebalancedLast24h(t: number): number {
+    return this.rebalances.reduce((s, r) => (r.t > t - 86_400_000 ? s + r.usd : s), 0)
+  }
+
   private async maybeRebalance(t: number): Promise<void> {
     const ex = this.d.ex
     if (!ex || this.rebalanceDisabled || t < this.rebalanceBackoffUntil) return
     // Balances are ambiguous while an order is in flight (locked or not yet?) - try again next round.
     if (this.hedgeInFlight() || [...this.quotes.values()].some((q) => q.state === 'placing' || q.state === 'cancelling')) return
-    const done = this.rebalances.reduce((s, r) => s + r.usd, 0)
+    const done = this.rebalancedLast24h(t)
     if (done >= this.cfg.rebalanceMaxTotalUsd) return
     const assets = ['USDT', ...Object.keys(REBALANCE_SYMBOLS).filter((a) => this.pairs.some((p) => p.quote === a))]
     this.balances = null
@@ -1284,7 +1292,7 @@ export class MakerProbeV3 {
     if (qty * px < 1.05) return
     const clientOrderId = `probe3r${Date.now().toString(36)}${(this.seq++).toString(36)}`
     const to = viaStable && low.asset !== 'USDT' ? 'USDT' : low.asset
-    const rec: Rebalance = { symbol: sym, side, qty, to, from: viaStable ? donor.asset : 'USDT', usd: qty * px, estCostUsd: qty * Math.abs(px - m) }
+    const rec: Rebalance = { symbol: sym, side, qty, to, from: viaStable ? donor.asset : 'USDT', usd: qty * px, estCostUsd: qty * Math.abs(px - m), t }
     this.d.log(`REBALANCE ${side} ${qty} ${sym} (${rec.from} -> ${rec.to}; ${low.asset} low: ${fmt})`)
     try {
       await ex.placeConvertMarket({ symbol: sym, side, quantity: qty.toFixed(REBALANCE_QTY_DECIMALS), clientOrderId })
@@ -1846,7 +1854,7 @@ async function main(): Promise<void> {
   )
   log(
     cfg.rebalance
-      ? `rebalancing ON: ${pairs.map((p) => p.quote).join('/')} < $${cfg.rebalanceLowUsd} -> $${cfg.rebalanceTargetUsd}, USDT < $${cfg.usdtLowUsd} -> $${cfg.usdtTargetUsd} via ${pairs.map((p) => REBALANCE_SYMBOLS[p.quote]).join('/')} (MARKET, <= $${cfg.rebalanceMaxOrderUsd}/order, <= $${cfg.rebalanceMaxTotalUsd}/run)`
+      ? `rebalancing ON: ${pairs.map((p) => p.quote).join('/')} < $${cfg.rebalanceLowUsd} -> $${cfg.rebalanceTargetUsd}, USDT < $${cfg.usdtLowUsd} -> $${cfg.usdtTargetUsd} via ${pairs.map((p) => REBALANCE_SYMBOLS[p.quote]).join('/')} (MARKET, <= $${cfg.rebalanceMaxOrderUsd}/order, <= $${cfg.rebalanceMaxTotalUsd}/24 h)`
       : 'rebalancing OFF (--no-rebalance)',
   )
   log(

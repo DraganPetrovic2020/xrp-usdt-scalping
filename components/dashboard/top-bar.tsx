@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Activity, Play, Power } from 'lucide-react'
-import type { Mode, QuotePair } from '@xrp/shared'
+import { MAX_ROUND_TRIPS, MAX_RUN_HOURS, type Mode, type QuotePair } from '@xrp/shared'
 import { sendStart, sendStop } from '@/lib/bot-client'
 import { useBot, type Link } from '@/lib/bot-store'
 import { cn } from '@/lib/utils'
@@ -74,7 +74,7 @@ function RunControls() {
   const connected = link === 'open' || link === 'stale'
   if (!connected || !service) return null
 
-  const valid = Number.isInteger(roundTrips) && roundTrips >= 0 && roundTrips <= 1000 && hours > 0 && hours <= 24 && orderUsd >= 1.5 && orderUsd <= 50
+  const valid = Number.isInteger(roundTrips) && roundTrips >= 0 && roundTrips <= MAX_ROUND_TRIPS && hours > 0 && hours <= MAX_RUN_HOURS && orderUsd >= 1.5 && orderUsd <= 50
   const canCommand = service.commandsEnabled
 
   const run = async (fn: () => ReturnType<typeof sendStop>, sent: string) => {
@@ -164,8 +164,8 @@ function RunControls() {
                 )
               })}
             </div>
-            <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={1000} step={1} />
-            <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={24} step={0.5} />
+            <NumberField label="Round trips" value={roundTrips} onChange={setRoundTrips} min={0} max={MAX_ROUND_TRIPS} step={1} />
+            <NumberField label="Max h" value={hours} onChange={setHours} min={0.1} max={MAX_RUN_HOURS} step={0.5} />
             <NumberField label="Size $" value={orderUsd} onChange={setOrderUsd} min={1.5} max={50} step={0.5} />
             <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
               Pairs

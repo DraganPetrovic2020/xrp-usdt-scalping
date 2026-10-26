@@ -319,6 +319,19 @@ describe('maker probe v3 - stablecoin rebalancing', () => {
     expect(ex.converts).toEqual([expect.objectContaining({ symbol: 'USD1USDT', side: 'BUY', quantity: '2.79' })])
   })
 
+  it('the rebalance budget is per rolling 24 h: used up, it pauses refills; a day later they resume', async () => {
+    const { ex, run, clock } = setup({ rebalanceMaxTotalUsd: 2.8, durationMs: 2 * 86_400_000 })
+    ex.balances = { USD1: 1.7, USDC: 10, XRP: 10, USDT: 10 }
+    await run(1)
+    expect(ex.converts).toHaveLength(1) // $2.79: the whole budget
+    ex.balances.USD1 = 0.3 // + ~$2 locked in our open bid: still below the $2.50 floor
+    await run(61)
+    expect(ex.converts).toHaveLength(1)
+    clock.t += 86_400_000
+    await run(31)
+    expect(ex.converts).toHaveLength(2)
+  })
+
   it('refills USDT by selling the richest stablecoin', async () => {
     const { ex, run } = setup()
     ex.balances = { USD1: 10, USDC: 6, XRP: 10, USDT: 2 }

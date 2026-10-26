@@ -19,6 +19,10 @@ export type DecimalString = z.infer<typeof DecimalStringSchema>
 
 export const ModeSchema = z.enum(['paper', 'live'])
 
+/** Run bounds for a start command (and the dashboard's fields). */
+export const MAX_RUN_HOURS = 7 * 24
+export const MAX_ROUND_TRIPS = 10_000
+
 /** The thin pairs the v3 bot can quote. */
 export const QuotePairSchema = z.enum(['XRPUSD1', 'XRPUSDC'])
 export type QuotePair = z.infer<typeof QuotePairSchema>
@@ -459,14 +463,14 @@ export type ServerEventType = ServerEvent['type']
 
 export const CommandSchema = z.discriminatedUnion('cmd', [
   /**
-   * Start a probe run (bot service only). Live needs ALLOW_LIVE=true in bot/.env. Bounded: ≤ 24 h, ≤ 1000 round trips
+   * Start a probe run (bot service only). Live needs ALLOW_LIVE=true in bot/.env. Bounded: ≤ 168 h (7 days), ≤ 10000 round trips
    * (0 = no target, run the full duration).
    */
   z.object({
     cmd: z.literal('start'),
     mode: ModeSchema,
-    hours: z.number().positive().max(24).optional(),
-    roundTrips: z.number().int().min(0).max(1000).optional(),
+    hours: z.number().positive().max(MAX_RUN_HOURS).optional(),
+    roundTrips: z.number().int().min(0).max(MAX_ROUND_TRIPS).optional(),
     /** USD per quote ($1.5-$50; default $2). Size-based limits scale with it; the loss limit does not. */
     orderUsd: z.number().min(1.5).max(50).optional(),
     /** Momentum guard switch (2 bps / 2 s); default off. */
