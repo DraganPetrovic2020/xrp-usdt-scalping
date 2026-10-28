@@ -27,6 +27,28 @@ function Dot({ on, label }: { on: boolean; label: string }) {
   )
 }
 
+/** An ON/OFF switch for a run setting. */
+function Toggle({ label, ariaLabel, title, on, onChange }: { label: string; ariaLabel: string; title: string; on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]" title={title}>
+      {label}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={ariaLabel}
+        onClick={() => onChange(!on)}
+        className={cn(
+          'rounded px-2 py-1 font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]',
+          on ? 'bg-[#d29922] text-[#0d1117]' : 'border border-[#21262d] text-[#7d8590] hover:text-[#e6edf3]',
+        )}
+      >
+        {on ? 'ON' : 'OFF'}
+      </button>
+    </span>
+  )
+}
+
 function NumberField({ label, value, onChange, min, max, step }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step: number }) {
   return (
     <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
@@ -53,6 +75,7 @@ function RunControls() {
   const [hours, setHours] = useState(4)
   const [orderUsd, setOrderUsd] = useState(2)
   const [guard, setGuard] = useState(false)
+  const [earlyWarning, setEarlyWarning] = useState(false)
   const [pairs, setPairs] = useState<'both' | 'usd1'>('both')
   const pairList: QuotePair[] = pairs === 'usd1' ? ['XRPUSD1'] : ['XRPUSD1', 'XRPUSDC']
   const [busy, setBusy] = useState(false)
@@ -114,7 +137,7 @@ function RunControls() {
         confirming === 'start' ? (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#21262d] px-2 py-1" role="group" aria-label="Confirm start">
             <span className={cn('max-w-80 text-xs', mode === 'live' ? 'font-bold text-[#f85149]' : 'text-[#e6edf3]')}>
-              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {pairList.join(' + ')}, ${orderUsd} per quote, momentum guard {guard ? 'ON' : 'off'}, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
+              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {pairList.join(' + ')}, ${orderUsd} per quote, momentum guard {guard ? 'ON' : 'off'}, early warning {earlyWarning ? 'ON' : 'off'}, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
             </span>
             {mode === 'live' && (
               <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
@@ -130,7 +153,7 @@ function RunControls() {
             )}
             <button
               type="button"
-              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd, guard, pairList), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
+              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd, guard, pairList, earlyWarning), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
               disabled={busy || (mode === 'live' && typed !== 'LIVE')}
               autoFocus={mode !== 'live'}
               className={cn(big, mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]')}
@@ -193,25 +216,20 @@ function RunControls() {
                 ))}
               </span>
             </span>
-            <span
-              className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]"
+            <Toggle
+              label="Guard"
+              ariaLabel="Momentum guard"
               title="Momentum guard: when XRPUSDT moves ≥ 2 bps within 1 s, pull our quotes on the side about to be hit for 2 s"
-            >
-              Guard
-              <button
-                type="button"
-                role="switch"
-                aria-checked={guard}
-                aria-label="Momentum guard"
-                onClick={() => setGuard((g) => !g)}
-                className={cn(
-                  'rounded px-2 py-1 font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff]',
-                  guard ? 'bg-[#d29922] text-[#0d1117]' : 'border border-[#21262d] text-[#7d8590] hover:text-[#e6edf3]',
-                )}
-              >
-                {guard ? 'ON' : 'OFF'}
-              </button>
-            </span>
+              on={guard}
+              onChange={setGuard}
+            />
+            <Toggle
+              label="Early warn"
+              ariaLabel="Binance early warning"
+              title="Binance early warning: when Binance XRPUSDT moves ≥ 2 bps within 200 ms, pull our quotes on that side for 5 s (no quoting while Binance is unreachable)"
+              on={earlyWarning}
+              onChange={setEarlyWarning}
+            />
             <button
               type="button"
               onClick={() => (setError(null), setConfirming('start'))}
@@ -285,6 +303,7 @@ export function TopBar() {
             {service?.run?.orderUsd !== undefined && ` · $${service.run.orderUsd}/quote`}
             {service?.run?.pairs !== undefined && service.run.pairs.length === 1 && ` · ${service.run.pairs[0]} only`}
             {service?.run?.guard !== undefined && ` · guard ${service.run.guard ? 'on' : 'off'}`}
+            {service?.run?.earlyWarning !== undefined && ` · early warn ${service.run.earlyWarning ? 'on' : 'off'}`}
             {service?.run?.adopted && ' (adopted)'}
           </span>
         )}

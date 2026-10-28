@@ -10,7 +10,8 @@
  *   Dashboard: http://127.0.0.1:8787/bot/stream (DASHBOARD_PORT), STOP from the UI needs BOT_CONTROL_TOKEN in
  *   bot/.env; [--no-dashboard] turns it off. The probe never depends on the dashboard.
  *       [--hours 4] [--round-trips 30] [--order-usd 2 ($1.5-$50; size-based limits scale with it)] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
- *       [--pairs XRPUSD1,XRPUSDC (default both; e.g. --pairs XRPUSD1)] [--guard (momentum guard on: 2 bps / 2 s)] [--guard-bps N] [--early-warning-bps 2 (0 = off)] [--leader binance-spot|binance-perp] [--no-rebalance]
+ *       [--pairs XRPUSD1,XRPUSDC (default both; e.g. --pairs XRPUSD1)] [--guard (momentum guard on: 2 bps / 2 s)] [--guard-bps N]
+ *       [--early-warning (Binance early warning on: 2 bps / 200 ms)] [--early-warning-bps N] [--leader binance-spot|binance-perp] [--no-rebalance]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
@@ -31,13 +32,23 @@
  *   - normal quotes sit marginBps (10) from fair and are cancelled below cancelEdgeBps (5) — a wider cushion, so a fill
  *     that slips through after a move still has edge left;
  *
- * v3.3 (Binance early warning):
+ * v3.3 (Binance early warning; OFF by default since 2026-10-28, --early-warning / the dashboard switch):
  *   - Binance spot XRPUSDT moves ~55 ms before MEXC spot (lead-lag screen from the Tokyo VPS, where it beat the
  *     Binance perpetual: 55 vs 48 ms, follow rate 81 %, corr 0.43; --leader binance-perp switches); when its mid moves
  *     ≥ leaderGuardBps (2) within leaderWindowMs (200 ms), the quotes on the side about to be run over are pulled at
  *     once and that side stays off for leaderPauseMs (5 s) — the momentum guard, triggered by the faster market;
  *   - Binance connection lost, or no Binance price for > leaderStaleMs (10 s) → all quotes cancelled, no quoting until
  *     it is back. (Binance only sends a price when it changes: at quiet hours a 2 s limit raised false alarms.)
+ *
+ * Network outages (2026-10-28; a 3-minute MEXC timeout ended the first Tokyo live run after 49 h): network errors
+ * (timeouts, refused or reset connections, HTTP 5xx) for outagePauseAfterMs (30 s) with NO open position pause quoting
+ * — quotes cancelled, nothing new placed. When requests work again, open orders are reconciled (strays cancelled) and
+ * missed fills picked up (and hedged) BEFORE quoting resumes. The run stops if the outage lasts maxOutageMs (30 min).
+ * With an open position, or for other errors (keys, permissions, …), the old rule stands: stop after maxErrorStreakMs
+ * (180 s).
+ *
+ * Small leftovers: MEXC cannot hedge less than ~$1 (minHedgeUsd 1.05), so a partial fill below that waits for the next
+ * fill. Those round trips are counted under smallLeftovers, not in hedgeDelayMs (which then shows real hedge speed).
  *
  * Warm connections: requests to MEXC reuse open connections for 60 s (Node's default closes them after 4 s idle, so
  * many orders paid for a new TLS connection: measured from the PC, 210-580 ms vs 81-96 ms per request), and a tiny
@@ -205,6 +216,10 @@ export interface V3Config {
   reconcileMs: number
   statusEveryMs: number
   maxErrorStreakMs: number
+  /** Network errors this long with no open position → pause quoting until requests work again (see the header). */
+  outagePauseAfterMs: number
+  /** A paused outage longer than this stops the run. */
+  maxOutageMs: number
   minRoundTrips: number
   /** Stop as soon as this many hedged round trips are in (0 = run the full duration). durationMs is then only a cap. */
   targetRoundTrips: number
@@ -237,7 +252,7 @@ export const DEFAULT_V3: V3Config = {
   guardMoveBps: 0, // momentum guard off by default: --guard / the dashboard switch sets GUARD_ON_BPS
   guardWindowMs: 1_000,
   guardPauseMs: 2_000,
-  leaderGuardBps: 2,
+  leaderGuardBps: 0, // Binance early warning off by default: --early-warning / the dashboard switch sets EARLY_WARNING_ON_BPS
   leaderWindowMs: 200,
   leaderPauseMs: 5_000,
   leaderStaleMs: 10_000,
@@ -259,6 +274,8 @@ export const DEFAULT_V3: V3Config = {
   reconcileMs: 15_000,
   statusEveryMs: 60_000,
   maxErrorStreakMs: 180_000,
+  outagePauseAfterMs: 30_000,
+  maxOutageMs: 30 * 60_000,
   minRoundTrips: 30,
   targetRoundTrips: 30,
   rebalance: true,
@@ -284,6 +301,13 @@ export const LEADER_FEEDS: Record<LeaderFeed, { label: string; url: string }> = 
 
 /** Momentum guard threshold when the switch is on (bps of XRPUSDT mid within guardWindowMs). */
 export const GUARD_ON_BPS = 2
+/** Binance early-warning threshold when the switch is on (bps of the leader mid within leaderWindowMs). */
+export const EARLY_WARNING_ON_BPS = 2
+
+/** Errors that mean "MEXC unreachable for now" (outage pause), as opposed to keys, permissions or bad requests. */
+export function isNetworkError(msg: string): boolean {
+  return /timeout|timed out|aborted|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|socket|network|HTTP 5\d\d/i.test(msg)
+}
 
 /** Quote size bounds (USD per quote): MEXC's minimum order is $1, so stay clear of it after rounding. */
 export const MIN_ORDER_USD = 1.5
@@ -389,6 +413,8 @@ interface QuoteFillRec {
   pnlUsd: number
   hedgeNotionalUsd: number
   hedgeDoneAt?: number
+  /** Part of it waited as a leftover below minHedgeUsd (unhedgeable) for the next fill. */
+  smallLeftover?: boolean
 }
 
 export interface RoundTrip {
@@ -402,6 +428,8 @@ export interface RoundTrip {
   hedgeSlippageBps: number | null
   jump: boolean
   raceLost: boolean
+  /** It waited as a leftover below minHedgeUsd: its delay is not hedge speed (summary: smallLeftovers). */
+  smallLeftoverWait: boolean
 }
 
 export interface Rebalance {
@@ -443,7 +471,9 @@ export interface DashboardState {
   }[]
   exposure: { xrp: number; usd: number; maxUsd: number; blocked: boolean }
   /** The momentum guard and the early warning (ms left per pulled side, trigger counts). */
-  guard: { bidsOffMs: number; asksOffMs: number; triggers: number; leaderTriggers: number; momentumOn: boolean }
+  guard: { bidsOffMs: number; asksOffMs: number; triggers: number; leaderTriggers: number; momentumOn: boolean; leaderOn: boolean }
+  /** Network-outage pause: paused now (for how long), and how many outages so far. */
+  outage: { paused: boolean; forMs: number; count: number }
   balances: Record<string, number>
   totals: {
     quoteFills: number
@@ -519,6 +549,13 @@ export class MakerProbeV3 {
   private lastFeeGuard = Number.NEGATIVE_INFINITY
   private lastStatus: number
   private errorSince: number | null = null
+  /** Network outage: quoting paused since outageStartedAt; recovery reconciles before quoting again. */
+  private outagePaused = false
+  private outageStartedAt: number | null = null
+  private readonly outageDurations: number[] = []
+  private lastErrorLog = Number.NEGATIVE_INFINITY
+  /** Largest unhedgeable leftover seen (USD). */
+  private maxSmallLeftoverUsd = 0
   /** Pairs currently paused by the v3.1 spread rule. */
   private readonly spreadPaused = new Set<string>()
   /** Recent XRPUSDT mids (for the momentum guard), oldest first. */
@@ -906,6 +943,7 @@ export class MakerProbeV3 {
           hedgeSlippageBps: r.xrpUsdtMidAtFill === null ? null : ((r.side === 'BUY' ? r.xrpUsdtMidAtFill - hedgePx : hedgePx - r.xrpUsdtMidAtFill) / r.xrpUsdtMidAtFill) * 1e4,
           jump: r.fairMove1sBps !== null && r.fairMove1sBps < -5,
           raceLost: r.raceLost,
+          smallLeftoverWait: r.smallLeftover === true,
         })
         this.d.event({ type: 'roundTrip', ...this.roundTrips.at(-1)! })
       }
@@ -927,7 +965,14 @@ export class MakerProbeV3 {
     const x = this.tops.get(this.hedge.symbol)
     if (midPx === null || !x) return
     const exp = this.netExposure()
-    if (Math.abs(exp) * midPx < this.cfg.minHedgeUsd) return
+    if (Math.abs(exp) * midPx < this.cfg.minHedgeUsd) {
+      if (Math.abs(exp) > 1e-9) {
+        // Unhedgeable until the next fill: mark the fills it belongs to, so their wait is not counted as hedge speed.
+        for (const r of this.quoteFills) if (r.remaining > 1e-12) r.smallLeftover = true
+        this.maxSmallLeftoverUsd = Math.max(this.maxSmallLeftoverUsd, Math.abs(exp) * midPx)
+      }
+      return
+    }
     const t = this.d.now()
     const spread = ((x.top.ask - x.top.bid) / midPx) * 1e4
     if (spread > this.cfg.hedgeMaxSpreadBps) {
@@ -1057,6 +1102,7 @@ export class MakerProbeV3 {
       this.sampleExposure(t)
       for (const p of this.pairs) if (!this.fresh([p.symbol, p.baseLeg, p.quoteLeg], t)) this.cancelQuotesOf(p.symbol, 'stale market data')
       if (this.d.ex) {
+        if (this.outagePaused) await this.recoverFromOutage(t)
         if (t - this.lastFeeGuard >= this.cfg.feeGuardEveryMs) await this.feeGuard(t)
         if (t - this.lastMyTrades >= this.cfg.myTradesPollMs) {
           await this.pollMyTrades()
@@ -1074,15 +1120,30 @@ export class MakerProbeV3 {
       }
       this.maybeHedge()
       const leaderOk = this.leaderFresh(t)
-      if (!this.stopping && !this.marketDown && this.privateUp && !this.exposureBlocked && leaderOk) await this.placeWanted(t)
+      if (!this.stopping && !this.outagePaused && !this.marketDown && this.privateUp && !this.exposureBlocked && leaderOk) await this.placeWanted(t)
       this.errorSince = null
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       if (/recvWindow|timestamp/i.test(msg)) this.resyncRequested = true
       this.errorSince ??= t
       const streak = t - this.errorSince
-      this.d.log(`iteration error (streak ${(streak / 1000).toFixed(0)} s, continuing): ${msg}`)
-      if (streak >= this.cfg.maxErrorStreakMs) this.requestStop(`errors persisted ${(streak / 1000).toFixed(0)} s: ${msg}`)
+      // While paused, one line per 30 s is enough (each failing request may take 10 s anyway).
+      if (!this.outagePaused || t - this.lastErrorLog >= 30_000) {
+        this.lastErrorLog = t
+        this.d.log(`iteration error (streak ${(streak / 1000).toFixed(0)} s${this.outagePaused ? ', outage pause' : ', continuing'}): ${msg}`)
+      }
+      if (this.hasOpenPosition() || !isNetworkError(msg)) {
+        // An open position we cannot manage, or not a network problem: the old rule.
+        if (streak >= this.cfg.maxErrorStreakMs) this.requestStop(`errors persisted ${(streak / 1000).toFixed(0)} s: ${msg}`)
+      } else if (streak >= this.cfg.maxOutageMs) {
+        this.requestStop(`network outage over ${this.cfg.maxOutageMs / 60_000} min: ${msg}`)
+      } else if (!this.outagePaused && streak >= this.cfg.outagePauseAfterMs) {
+        this.outagePaused = true
+        this.outageStartedAt = this.errorSince
+        this.d.log(`OUTAGE: MEXC unreachable for ${(streak / 1000).toFixed(0)} s, no open position — quoting paused, quotes cancelled; resumes when requests work again (stop after ${this.cfg.maxOutageMs / 60_000} min)`)
+        this.d.event({ type: 'outage', state: 'paused', at: t })
+        this.cancelAllQuotes('network outage')
+      }
     }
     if (this.realizedUsd < -this.cfg.lossLimitUsd) this.requestStop(`loss limit: realised ${this.realizedUsd.toFixed(4)} USD < −${this.cfg.lossLimitUsd}`)
     if (this.cfg.targetRoundTrips > 0 && this.roundTrips.length >= this.cfg.targetRoundTrips) this.requestStop(`round-trip target reached (${this.roundTrips.length})`)
@@ -1091,6 +1152,29 @@ export class MakerProbeV3 {
       this.lastStatus = t
       this.d.log(this.statusLine())
     }
+  }
+
+  /** Exposure worth hedging (≥ minHedgeUsd) or a hedge in flight. Uses the last known price even if it is stale. */
+  private hasOpenPosition(): boolean {
+    if (this.hedgeInFlight()) return true
+    const x = this.tops.get(this.hedge.symbol)
+    const exp = Math.abs(this.netExposure())
+    return x ? exp * mid(x.top) >= this.cfg.minHedgeUsd : exp > 1e-9
+  }
+
+  /** Requests work again after an outage: reconcile orders and fills BEFORE quoting resumes (throws → still paused). */
+  private async recoverFromOutage(t: number): Promise<void> {
+    await this.reconcile() // cancels quotes that were still open on the exchange (their cancels failed during the outage)
+    await this.pollMyTrades() // fills made during the outage → exposure → hedged below
+    this.lastReconcile = t
+    this.lastMyTrades = t
+    this.balances = null
+    const ms = t - (this.outageStartedAt ?? t)
+    this.outageDurations.push(ms)
+    this.outagePaused = false
+    this.outageStartedAt = null
+    this.d.log(`network back: resumed after a ${(ms / 1000).toFixed(0)} s outage (open orders reconciled, missed fills picked up)`)
+    this.d.event({ type: 'outage', state: 'resumed', at: t, durationMs: ms })
   }
 
   /** Exposure watchdog: over the cap for too long → cancel quotes and pause quoting until hedged back down. */
@@ -1495,7 +1579,9 @@ export class MakerProbeV3 {
       const s = [...xs].sort((a, b) => a - b)
       return s[Math.min(s.length - 1, Math.floor(f * (s.length - 1)))]!
     }
-    const delays = rts.map((r) => r.hedgeDelayMs)
+    const delays = rts.filter((r) => !r.smallLeftoverWait).map((r) => r.hedgeDelayMs)
+    const leftoverWaits = rts.filter((r) => r.smallLeftoverWait).map((r) => r.hedgeDelayMs)
+    const outages = [...this.outageDurations, ...(this.outagePaused && this.outageStartedAt !== null ? [now - this.outageStartedAt] : [])]
     const lat = [...this.cancelLatencies].sort((a, b) => a - b)
     const meanPnlBps = mean(rts.map((r) => r.pnlBps))
     const totalRtPnl = rts.reduce((s, r) => s + r.pnlUsd, 0)
@@ -1533,6 +1619,9 @@ export class MakerProbeV3 {
         meanEdgeAtFillBps: mean(rts.map((r) => r.edgeAtFillBps)),
         meanHedgeSlippageBps: mean(rts.map((r) => r.hedgeSlippageBps)),
         hedgeDelayMs: { p50: pct(delays, 0.5), p90: pct(delays, 0.9), max: delays.length ? Math.max(...delays) : null },
+        /** Round trips that waited as an unhedgeable leftover (< minHedgeUsd) for the next fill. */
+        smallLeftovers: { roundTrips: leftoverWaits.length, maxWaitMs: leftoverWaits.length ? Math.max(...leftoverWaits) : null, maxUsd: this.maxSmallLeftoverUsd },
+        outages: { count: outages.length, totalMs: outages.reduce((a, b) => a + b, 0), longestMs: outages.length ? Math.max(...outages) : null },
         fillsAfterJump: rts.filter((r) => r.jump).length,
         fillsRaceLost: rts.filter((r) => r.raceLost).length,
         feesUsd: this.feesUsd,
@@ -1602,7 +1691,8 @@ export class MakerProbeV3 {
         }
       }),
       exposure: { xrp: this.exposureXrp, usd: Math.abs(this.exposureXrp) * (this.hedgeMid() ?? 0), maxUsd: this.maxExposureUsdSeen, blocked: this.exposureBlocked },
-      guard: { bidsOffMs: Math.max(0, this.guardUntil.BUY - this.d.now()), asksOffMs: Math.max(0, this.guardUntil.SELL - this.d.now()), triggers: this.guardTriggers, leaderTriggers: this.leaderTriggers, momentumOn: this.cfg.guardMoveBps > 0 },
+      guard: { bidsOffMs: Math.max(0, this.guardUntil.BUY - this.d.now()), asksOffMs: Math.max(0, this.guardUntil.SELL - this.d.now()), triggers: this.guardTriggers, leaderTriggers: this.leaderTriggers, momentumOn: this.cfg.guardMoveBps > 0, leaderOn: this.cfg.leaderGuardBps > 0 },
+      outage: { paused: this.outagePaused, forMs: this.outagePaused && this.outageStartedAt !== null ? this.d.now() - this.outageStartedAt : 0, count: this.outageDurations.length + (this.outagePaused ? 1 : 0) },
       balances: Object.fromEntries(Object.entries(this.balances?.free ?? {}).filter(([a]) => assets.has(a))),
       totals: {
         quoteFills: t.quoteFills,
@@ -1631,7 +1721,7 @@ export class MakerProbeV3 {
       `STATUS ${hms} | fills ${t.quoteFills} round trips ${t.roundTrips} | P&L $${t.realizedUsd.toFixed(4)} (mean ${fmtS(t.meanPnlBps)} bps/rt) | ` +
       `edge@fill ${fmtS(t.meanEdgeAtFillBps)} | hedge p50 ${t.hedgeDelayMs.p50 ?? 'n/a'} ms slip ${fmtS(t.meanHedgeSlippageBps)} | ` +
       `exposure ${t.exposureXrp.toFixed(3)} XRP (max $${t.maxExposureUsd.toFixed(2)}) | jump ${t.fillsAfterJump} race ${t.fillsRaceLost} | ` +
-      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''} | guard ${this.guardTriggers} | early ${this.leaderTriggers}`
+      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''} | guard ${this.guardTriggers} | early ${this.leaderTriggers} | outages ${this.outageDurations.length}${this.outagePaused ? ' (PAUSED)' : ''}`
     )
   }
 }
@@ -1695,6 +1785,7 @@ async function main(): Promise<void> {
       'min-spread-bps': { type: 'string' },
       guard: { type: 'boolean' },
       'guard-bps': { type: 'string' },
+      'early-warning': { type: 'boolean' },
       'early-warning-bps': { type: 'string' },
       leader: { type: 'string' },
       'no-rebalance': { type: 'boolean' },
@@ -1710,7 +1801,8 @@ async function main(): Promise<void> {
     cancelEdgeBps: values['cancel-edge-bps'] ? Number(values['cancel-edge-bps']) : DEFAULT_V3.cancelEdgeBps,
     minMarketSpreadBps: values['min-spread-bps'] !== undefined ? Number(values['min-spread-bps']) : DEFAULT_V3.minMarketSpreadBps,
     guardMoveBps: values['guard-bps'] !== undefined ? Number(values['guard-bps']) : values.guard === true ? GUARD_ON_BPS : DEFAULT_V3.guardMoveBps,
-    leaderGuardBps: values['early-warning-bps'] !== undefined ? Number(values['early-warning-bps']) : DEFAULT_V3.leaderGuardBps,
+    leaderGuardBps:
+      values['early-warning-bps'] !== undefined ? Number(values['early-warning-bps']) : values['early-warning'] === true ? EARLY_WARNING_ON_BPS : DEFAULT_V3.leaderGuardBps,
     leaderFeed: values.leader === undefined ? DEFAULT_V3.leaderFeed : values.leader === 'binance-perp' || values.leader === 'binance-spot' ? values.leader : (() => { throw new Error(`--leader must be binance-spot or binance-perp`) })(),
     rebalance: values['no-rebalance'] !== true,
     targetRoundTrips: values['round-trips'] ? Number(values['round-trips']) : DEFAULT_V3.targetRoundTrips,

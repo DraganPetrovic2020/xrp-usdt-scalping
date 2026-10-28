@@ -60,7 +60,8 @@ export function toProbeEvent(st: DashboardState, seq: number): ProbeSnapshotEven
       quotes: p.quotes.map((q) => ({ side: q.side, price: ds(q.price, p.priceDecimals), qty: ds(q.qty, p.qtyDecimals), edgeBps: dsN(q.edgeBps, 2), state: q.state })),
     })),
     exposure: { xrp: ds(st.exposure.xrp, 4), usd: ds(st.exposure.usd, 4), maxUsd: ds(st.exposure.maxUsd, 4), blocked: st.exposure.blocked },
-    guard: { bidsOffMs: Math.round(st.guard.bidsOffMs), asksOffMs: Math.round(st.guard.asksOffMs), triggers: st.guard.triggers, leaderTriggers: st.guard.leaderTriggers, momentumOn: st.guard.momentumOn },
+    guard: { bidsOffMs: Math.round(st.guard.bidsOffMs), asksOffMs: Math.round(st.guard.asksOffMs), triggers: st.guard.triggers, leaderTriggers: st.guard.leaderTriggers, momentumOn: st.guard.momentumOn, leaderOn: st.guard.leaderOn },
+    outage: { paused: st.outage.paused, forMs: Math.round(st.outage.forMs), count: st.outage.count },
     balances: Object.fromEntries(Object.entries(st.balances).map(([a, v]) => [a, ds(v, 6)])),
     totals: {
       quoteFills: st.totals.quoteFills,

@@ -21,7 +21,8 @@ function state(live: boolean): DashboardState {
     hedge: { symbol: 'XRPUSDT', bid: 1.3612, ask: 1.3613 },
     pairs: [],
     exposure: { xrp: 0, usd: 0, maxUsd: 0, blocked: false },
-    guard: { bidsOffMs: 0, asksOffMs: 0, triggers: 0, leaderTriggers: 0, momentumOn: false },
+    guard: { bidsOffMs: 0, asksOffMs: 0, triggers: 0, leaderTriggers: 0, momentumOn: false, leaderOn: false },
+    outage: { paused: false, forMs: 0, count: 0 },
     balances: {},
     totals: { quoteFills: 0, roundTrips: 0, realizedUsd: 0, meanPnlBps: null, meanEdgeAtFillBps: null, meanHedgeSlippageBps: null, hedgeDelayP50Ms: null, raceLost: 0, hedgeFailures: 0, rebalances: 0, placements: 0, cancels: 0 },
     verdict: '',
@@ -150,7 +151,7 @@ describe('bot service', () => {
     const { base, post, launched } = await setup()
     const res = await post({ cmd: 'start', mode: 'paper' })
     expect(await res.json()).toEqual({ ok: true })
-    expect(launched).toEqual([expect.objectContaining({ live: false, hours: 4, roundTrips: 30, orderUsd: 2, guard: false, pairs: ['XRPUSD1', 'XRPUSDC'] })])
+    expect(launched).toEqual([expect.objectContaining({ live: false, hours: 4, roundTrips: 30, orderUsd: 2, guard: false, pairs: ['XRPUSD1', 'XRPUSDC'], earlyWarning: false })])
     await until(() => service!.state === 'running')
     const evs = await collect(base, (e) => e.some((x) => x.type === 'probe'))
     expect(evs.filter((e) => e.type === 'hello')).toHaveLength(1) // the run's own hello is dropped
@@ -173,9 +174,9 @@ describe('bot service', () => {
     expect(b.launched).toEqual([expect.objectContaining({ live: true, hours: 1, roundTrips: 10, orderUsd: 2 })])
     await b.post({ cmd: 'stop' })
     await runs.at(-1)!.exit({ code: 0, verdict: null, error: null })
-    expect((await b.post({ cmd: 'start', mode: 'paper', orderUsd: 7.5, guard: true, pairs: ['XRPUSD1'] })).status).toBe(200)
-    expect(b.launched.at(-1)).toMatchObject({ orderUsd: 7.5, guard: true, pairs: ['XRPUSD1'] })
-    expect(service!.run).toMatchObject({ orderUsd: 7.5, guard: true, pairs: ['XRPUSD1'] })
+    expect((await b.post({ cmd: 'start', mode: 'paper', orderUsd: 7.5, guard: true, pairs: ['XRPUSD1'], earlyWarning: true })).status).toBe(200)
+    expect(b.launched.at(-1)).toMatchObject({ orderUsd: 7.5, guard: true, pairs: ['XRPUSD1'], earlyWarning: true })
+    expect(service!.run).toMatchObject({ orderUsd: 7.5, guard: true, pairs: ['XRPUSD1'], earlyWarning: true })
   })
 
   it('stop asks the run to stop (re-asking while it winds down), then the exit returns the service to idle with the result', async () => {

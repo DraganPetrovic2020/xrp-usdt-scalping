@@ -6,7 +6,7 @@ import type { V2Pair } from '../tools/maker-probe-v2.js'
 import { ServerEventSchema } from '@xrp/shared'
 import { toProbeEvent } from '../tools/dashboard-server.js'
 import { SignedClient } from '../tools/maker-probe.js'
-import { DEFAULT_V3, GUARD_ON_BPS, MakerProbeV3, mexcV3Exchange, parsePairs, scaledToOrderSize, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
+import { DEFAULT_V3, EARLY_WARNING_ON_BPS, GUARD_ON_BPS, isNetworkError, MakerProbeV3, mexcV3Exchange, parsePairs, scaledToOrderSize, type HedgeSpec, type OwnFill, type V3Config, type V3Exchange } from '../tools/maker-probe-v3.js'
 
 const XRPUSD1: V2Pair = { symbol: 'XRPUSD1', base: 'XRP', quote: 'USD1', baseLeg: 'XRPUSDT', quoteLeg: 'USD1USDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
 const XRPUSDC: V2Pair = { symbol: 'XRPUSDC', base: 'XRP', quote: 'USDC', baseLeg: 'XRPUSDT', quoteLeg: 'USDCUSDT', priceDecimals: 4, qtyDecimals: 2, minNotional: 1 }
@@ -25,7 +25,12 @@ class FakeV3 implements V3Exchange {
   convertMode: 'ok' | 'fail' = 'ok'
   status: { status: string; executedQty: number; orderId: string } | null = null
   signed = 0
+  /** Simulated outage: every signed request fails with this message (null = up). */
+  netDown: string | null = null
   private oid = 1
+  private net(): void {
+    if (this.netDown) throw new Error(this.netDown)
+  }
   async bookTop(): Promise<BookTop> {
     return { bid: 1.3713, ask: 1.3715 }
   }
@@ -33,6 +38,7 @@ class FakeV3 implements V3Exchange {
     return []
   }
   async placeLimitMaker(r: PlaceReq) {
+    this.net()
     this.signed++
     this.placed.push(r)
     const orderId = `q${this.oid++}`
@@ -40,6 +46,7 @@ class FakeV3 implements V3Exchange {
     return { orderId }
   }
   async placeHedgeMarket(r: { side: 'BUY' | 'SELL'; quantity: string; clientOrderId: string }) {
+    this.net()
     this.signed++
     this.hedgesSent.push(r)
     if (this.hedgeMode === 'timeout') throw new Error('The operation was aborted due to timeout')
@@ -71,15 +78,18 @@ class FakeV3 implements V3Exchange {
   async keepAliveListenKey() {}
   async closeListenKey() {}
   async cancel(_s: string, id: string) {
+    this.net()
     this.signed++
     this.cancelled.push(id)
     this.open.delete(id)
   }
   async openOrders(s: string) {
+    this.net()
     this.signed++
     return [...this.open.values()].filter((o) => o.symbol === s)
   }
   async myTrades(s: string) {
+    this.net()
     this.signed++
     return this.trades.filter((t) => t.symbol === s)
   }
@@ -88,6 +98,7 @@ class FakeV3 implements V3Exchange {
     return this.balances[a] ?? 0
   }
   async freeBalances() {
+    this.net()
     this.signed++
     return { ...this.balances }
   }
@@ -638,7 +649,8 @@ describe('maker probe v3.3 - Binance early warning', () => {
   }
 
   it('v3.3 defaults: early warning from Binance spot, 2 bps in 200 ms, 5 s pause, stale after 10 s', () => {
-    expect(DEFAULT_V3).toMatchObject({ leaderGuardBps: 2, leaderWindowMs: 200, leaderPauseMs: 5_000, leaderStaleMs: 10_000, leaderFeed: 'binance-spot' })
+    expect(DEFAULT_V3).toMatchObject({ leaderGuardBps: 0, leaderWindowMs: 200, leaderPauseMs: 5_000, leaderStaleMs: 10_000, leaderFeed: 'binance-spot' })
+    expect(EARLY_WARNING_ON_BPS).toBe(2)
   })
 
   it('does not quote until a Binance price has arrived', async () => {
@@ -790,5 +802,103 @@ describe('pair choice', () => {
     expect(ex.placed.length).toBeGreaterThan(0)
     expect(ex.placed.every((p) => p.symbol === 'XRPUSD1')).toBe(true)
     expect(ex.converts.filter((c) => c.symbol === 'USDCUSDT')).toEqual([])
+  })
+})
+
+describe('network outages', () => {
+  const TIMEOUT = 'The operation was aborted due to timeout'
+
+  it('classifies network errors (pause) vs other errors (old 180 s rule)', () => {
+    expect(isNetworkError(TIMEOUT)).toBe(true)
+    expect(isNetworkError('fetch failed')).toBe(true)
+    expect(isNetworkError('GET /api/v3/myTrades: HTTP 503 Service Unavailable')).toBe(true)
+    expect(isNetworkError('connect ECONNREFUSED 1.2.3.4:443')).toBe(true)
+    expect(isNetworkError('GET /api/v3/myTrades: HTTP 401 Unauthorized')).toBe(false)
+    expect(isNetworkError('POST /api/v3/order: HTTP 400 Insufficient balance')).toBe(false)
+  })
+
+  it('no open position: pauses after 30 s, keeps running, reconciles and resumes when MEXC answers again', async () => {
+    const { ex, engine, run, logs } = setup()
+    await run(3)
+    const resting = [...ex.open.keys()]
+    expect(resting.length).toBeGreaterThan(0)
+    ex.netDown = TIMEOUT
+    await run(40)
+    expect(logs.some((l) => l.startsWith('OUTAGE: MEXC unreachable'))).toBe(true)
+    expect(engine.dashboardState().outage).toMatchObject({ paused: true, count: 1 })
+    const placedDuring = ex.placed.length
+    await run(200) // well past the old 180 s stop
+    expect(engine.stopping).toBe(false)
+    expect(ex.placed.length).toBe(placedDuring) // nothing new while paused
+    ex.netDown = null
+    await run(3)
+    expect(logs.some((l) => l.startsWith('network back: resumed after'))).toBe(true)
+    // Quotes whose cancels failed during the outage were still resting: reconciled as strays and cancelled.
+    expect(ex.cancelled).toEqual(expect.arrayContaining(resting))
+    expect(ex.placed.length).toBeGreaterThan(placedDuring) // quoting again
+    expect(engine.summary().totals.outages).toMatchObject({ count: 1 })
+    expect(engine.summary().totals.outages.longestMs).toBeGreaterThanOrEqual(230_000)
+  })
+
+  it('a fill made during the outage is picked up and hedged on recovery', async () => {
+    const { ex, engine, run, clock } = setup()
+    await run(3)
+    const buy = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
+    ex.netDown = TIMEOUT
+    await run(40)
+    ex.trades.push({ symbol: 'XRPUSD1', id: 'x1', orderId: buy.orderId, time: clock.t, price: buy.price, qty: buy.origQty, isBuyer: true, isMaker: true, commission: 0, commissionAsset: 'USD1' })
+    ex.netDown = null
+    await run(3)
+    expect(ex.hedgesSent).toEqual([expect.objectContaining({ side: 'SELL', quantity: buy.origQty.toFixed(2) })])
+    expect(engine.stopping).toBe(false)
+  })
+
+  it('an outage longer than maxOutageMs stops the run', async () => {
+    const { ex, engine, run } = setup({ maxOutageMs: 120_000 })
+    await run(3)
+    ex.netDown = TIMEOUT
+    await run(125)
+    expect(engine.stopReason).toMatch(/^network outage over 2 min/)
+  })
+
+  it('not a network error (e.g. a revoked key): the old rule, stop after 180 s', async () => {
+    const { ex, engine, run, logs } = setup()
+    await run(3)
+    ex.netDown = 'GET /api/v3/myTrades: HTTP 401 Unauthorized'
+    await run(185)
+    expect(logs.some((l) => l.startsWith('OUTAGE'))).toBe(false)
+    expect(engine.stopReason).toMatch(/^errors persisted 18\d s: .*401/)
+  })
+
+  it('with an open position: no pause, the old 180 s stop', async () => {
+    const { ex, engine, run, fill, logs } = setup({ hedgeMaxRetries: 1000 })
+    await run(3)
+    const buy = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
+    ex.netDown = TIMEOUT
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: buy.orderId, side: 'BUY', price: buy.price, qty: buy.origQty }))
+    await run(185)
+    expect(logs.some((l) => l.startsWith('OUTAGE'))).toBe(false)
+    expect(engine.stopping).toBe(true)
+  })
+})
+
+describe('small leftovers', () => {
+  it('a partial fill below $1.05 waits for the next fill; that wait is reported apart from hedge speed', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    const buy = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: buy.orderId, tradeId: 'p1', side: 'BUY', price: buy.price, qty: 0.5 })) // ≈ $0.69: unhedgeable
+    await run(60)
+    expect(ex.hedgesSent).toEqual([])
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: buy.orderId, tradeId: 'p2', side: 'BUY', price: buy.price, qty: 0.9 }))
+    await engine.flush()
+    expect(ex.hedgesSent).toEqual([expect.objectContaining({ side: 'SELL', quantity: '1.40' })])
+    engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: 'h9', tradeId: 'h9', clientOrderId: ex.hedgesSent[0]!.clientOrderId, side: 'SELL', price: 1.3713, qty: 1.4, isMaker: false }))
+    expect(engine.roundTrips.map((r) => r.smallLeftoverWait)).toEqual([true, false])
+    const s = engine.summary().totals
+    expect(s.smallLeftovers.roundTrips).toBe(1)
+    expect(s.smallLeftovers.maxWaitMs).toBeGreaterThanOrEqual(60_000)
+    expect(s.smallLeftovers.maxUsd).toBeCloseTo(0.5 * 1.3714, 2)
+    expect(s.hedgeDelayMs.max).toBeLessThan(60_000) // only the promptly hedged fill
   })
 })

@@ -249,8 +249,12 @@ export const ProbeSnapshotEventSchema = z.object({
       leaderTriggers: z.number().int().nonnegative().optional(),
       /** The momentum guard switch is on (off by default). Optional: older bots omit it (it was always on). */
       momentumOn: z.boolean().optional(),
+      /** The Binance early-warning switch is on (off by default). Optional: older bots omit it (it was always on). */
+      leaderOn: z.boolean().optional(),
     })
     .optional(),
+  /** Network-outage pause (paused now, for how long, outages so far). Optional: older bots omit it. */
+  outage: z.object({ paused: z.boolean(), forMs: z.number().int().nonnegative(), count: z.number().int().nonnegative() }).optional(),
   /** Free balances by asset as last read from the exchange (empty in paper mode). */
   balances: z.record(z.string(), DecimalStringSchema),
   totals: z.object({
@@ -363,6 +367,8 @@ export const ServiceRunSchema = z.object({
   guard: z.boolean().optional(),
   /** Quoted pairs (optional: older services omit it). */
   pairs: z.array(z.string()).optional(),
+  /** Binance early-warning switch (optional: older services omit it). */
+  earlyWarning: z.boolean().optional(),
 })
 
 export const ServiceLastRunSchema = z.object({
@@ -477,6 +483,8 @@ export const CommandSchema = z.discriminatedUnion('cmd', [
     guard: z.boolean().optional(),
     /** Pairs to quote (default both). */
     pairs: z.array(QuotePairSchema).min(1).optional(),
+    /** Binance early-warning switch (2 bps / 200 ms); default off. */
+    earlyWarning: z.boolean().optional(),
   }),
   z.object({ cmd: z.literal('stop') }),
   /** Rejected while a position is open, or when switching to live without ALLOW_LIVE=true. */

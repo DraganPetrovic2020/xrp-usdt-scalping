@@ -29,7 +29,19 @@ export function RiskPanel({ className }: { className?: string }) {
             <span className="font-bold text-[#ef5350]">PAUSED (exposure)</span>
           </Row>
         )}
-        {probe.guard && (
+        {probe.outage && (
+          <Row label="Network">
+            <span style={{ color: probe.outage.paused ? COLORS.red : COLORS.text }} title="MEXC unreachable with no open position: quoting pauses and resumes by itself (stop after 30 min)">
+              {probe.outage.paused ? `OUTAGE — paused ${Math.round(probe.outage.forMs / 1000)} s` : 'ok'}
+              <span className="text-[#7d8590]"> · outages {probe.outage.count}</span>
+            </span>
+          </Row>
+        )}
+        {probe.guard && probe.guard.momentumOn === false && probe.guard.leaderOn === false ? (
+          <Row label="Guards">
+            <span className="text-[#7d8590]">momentum off · early warning off</span>
+          </Row>
+        ) : probe.guard && (
           <Row label={probe.guard.momentumOn === false ? 'Early warning' : 'Momentum guard'}>
             <span style={{ color: probe.guard.bidsOffMs || probe.guard.asksOffMs ? COLORS.yellow : COLORS.text }} title="Pulls our quotes on the side about to be run over when XRPUSDT moves fast">
               {probe.guard.bidsOffMs > 0
@@ -40,7 +52,7 @@ export function RiskPanel({ className }: { className?: string }) {
               <span className="text-[#7d8590]">
                 {' '}
                 · {probe.guard.momentumOn === false ? 'guard off' : `${probe.guard.triggers}×`}
-                {probe.guard.leaderTriggers !== undefined ? ` · early ${probe.guard.leaderTriggers}×` : ''}
+                {probe.guard.leaderOn === false ? ' · early warning off' : probe.guard.leaderTriggers !== undefined ? ` · early ${probe.guard.leaderTriggers}×` : ''}
               </span>
             </span>
           </Row>
