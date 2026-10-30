@@ -31,9 +31,17 @@ export function RiskPanel({ className }: { className?: string }) {
         )}
         {probe.outage && (
           <Row label="Network">
-            <span style={{ color: probe.outage.paused ? COLORS.red : COLORS.text }} title="MEXC unreachable with no open position: quoting pauses and resumes by itself (stop after 30 min)">
+            <span style={{ color: probe.outage.paused ? COLORS.red : COLORS.text }} title="MEXC unreachable: quoting pauses and resumes by itself, open positions are settled first (stop after 30 min)">
               {probe.outage.paused ? `OUTAGE — paused ${Math.round(probe.outage.forMs / 1000)} s` : 'ok'}
               <span className="text-[#7d8590]"> · outages {probe.outage.count}</span>
+            </span>
+          </Row>
+        )}
+        {probe.quiet?.on && (
+          <Row label="Quiet window">
+            <span style={{ color: probe.quiet.active ? COLORS.yellow : COLORS.text }} title="No quotes from HH:59:30 to HH:09:00 every hour; hedging continues">
+              {probe.quiet.active ? 'QUIET — no quotes until :09' : 'quoting'}
+              <span className="text-[#7d8590]"> · windows {probe.quiet.count}</span>
             </span>
           </Row>
         )}

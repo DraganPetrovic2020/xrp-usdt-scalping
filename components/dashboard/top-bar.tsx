@@ -76,6 +76,7 @@ function RunControls() {
   const [orderUsd, setOrderUsd] = useState(2)
   const [guard, setGuard] = useState(false)
   const [earlyWarning, setEarlyWarning] = useState(false)
+  const [quietHourly, setQuietHourly] = useState(false)
   const [pairs, setPairs] = useState<'both' | 'usd1'>('both')
   const pairList: QuotePair[] = pairs === 'usd1' ? ['XRPUSD1'] : ['XRPUSD1', 'XRPUSDC']
   const [busy, setBusy] = useState(false)
@@ -137,7 +138,7 @@ function RunControls() {
         confirming === 'start' ? (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#21262d] px-2 py-1" role="group" aria-label="Confirm start">
             <span className={cn('max-w-80 text-xs', mode === 'live' ? 'font-bold text-[#f85149]' : 'text-[#e6edf3]')}>
-              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {pairList.join(' + ')}, ${orderUsd} per quote, momentum guard {guard ? 'ON' : 'off'}, early warning {earlyWarning ? 'ON' : 'off'}, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
+              {mode === 'live' ? 'Start LIVE trading with real money?' : 'Start a PAPER run (no real orders)?'} {pairList.join(' + ')}, ${orderUsd} per quote, momentum guard {guard ? 'ON' : 'off'}, early warning {earlyWarning ? 'ON' : 'off'}, quiet window {quietHourly ? 'ON' : 'off'}, {roundTrips > 0 ? `until ${roundTrips} round trips, ` : ''}at most {hours} h.
             </span>
             {mode === 'live' && (
               <label className="flex items-center gap-1.5 font-mono text-[11px] text-[#7d8590]">
@@ -153,7 +154,7 @@ function RunControls() {
             )}
             <button
               type="button"
-              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd, guard, pairList, earlyWarning), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
+              onClick={() => void run(() => sendStart(mode, hours, roundTrips, orderUsd, guard, pairList, earlyWarning, quietHourly), mode === 'live' ? 'Live run starting…' : 'Paper run starting…')}
               disabled={busy || (mode === 'live' && typed !== 'LIVE')}
               autoFocus={mode !== 'live'}
               className={cn(big, mode === 'live' ? 'bg-[#da3633] hover:bg-[#f85149]' : 'bg-[#238636] hover:bg-[#2ea043]')}
@@ -230,6 +231,13 @@ function RunControls() {
               on={earlyWarning}
               onChange={setEarlyWarning}
             />
+            <Toggle
+              label="Quiet :00"
+              ariaLabel="Hourly quiet window"
+              title="Hourly quiet window: no quotes from HH:59:30 to HH:09:00, when the VPS network is unreliable (hedging continues)"
+              on={quietHourly}
+              onChange={setQuietHourly}
+            />
             <button
               type="button"
               onClick={() => (setError(null), setConfirming('start'))}
@@ -304,6 +312,7 @@ export function TopBar() {
             {service?.run?.pairs !== undefined && service.run.pairs.length === 1 && ` · ${service.run.pairs[0]} only`}
             {service?.run?.guard !== undefined && ` · guard ${service.run.guard ? 'on' : 'off'}`}
             {service?.run?.earlyWarning !== undefined && ` · early warn ${service.run.earlyWarning ? 'on' : 'off'}`}
+            {service?.run?.quietHourly && ' · quiet :00'}
             {service?.run?.adopted && ' (adopted)'}
           </span>
         )}

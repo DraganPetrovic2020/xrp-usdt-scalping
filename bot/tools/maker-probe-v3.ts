@@ -12,6 +12,7 @@
  *       [--hours 4] [--round-trips 30] [--order-usd 2 ($1.5-$50; size-based limits scale with it)] [--margin-bps 10] [--cancel-edge-bps 5] [--min-spread-bps 8]
  *       [--pairs XRPUSD1,XRPUSDC (default both; e.g. --pairs XRPUSD1)] [--guard (momentum guard on: 2 bps / 2 s)] [--guard-bps N]
  *       [--early-warning (Binance early warning on: 2 bps / 200 ms)] [--early-warning-bps N] [--leader binance-spot|binance-perp] [--no-rebalance]
+ *       [--quiet-hourly (no quotes from HH:59:30 to HH:09:00)]
  *   Stops at --round-trips hedged round trips (0 = never) or after --hours, whichever comes first.
  *
  * Why XRP only: fee-check showed this account pays 0 taker via API on XRPUSDT, USD1USDT and USDCUSDT, so a fill
@@ -41,11 +42,25 @@
  *     it is back. (Binance only sends a price when it changes: at quiet hours a 2 s limit raised false alarms.)
  *
  * Network outages (2026-10-28; a 3-minute MEXC timeout ended the first Tokyo live run after 49 h): network errors
- * (timeouts, refused or reset connections, HTTP 5xx) for outagePauseAfterMs (30 s) with NO open position pause quoting
- * — quotes cancelled, nothing new placed. When requests work again, open orders are reconciled (strays cancelled) and
- * missed fills picked up (and hedged) BEFORE quoting resumes. The run stops if the outage lasts maxOutageMs (30 min).
- * With an open position, or for other errors (keys, permissions, …), the old rule stands: stop after maxErrorStreakMs
- * (180 s).
+ * (timeouts, refused or reset connections, recvWindow rejections of delayed requests, HTTP 5xx) for
+ * outagePauseAfterMs (30 s) pause quoting — quotes cancelled, nothing new placed. When requests work again, open
+ * orders are reconciled (strays cancelled), missed fills picked up and open hedges confirmed BEFORE quoting resumes.
+ * The run stops if the outage lasts maxOutageMs (30 min). Since 2026-10-30 this holds with an open position too: the
+ * 33 h run stopped because an unconfirmed hedge counted as one, and stopping cannot hedge either, while the pause
+ * settles the position as soon as MEXC answers. Other errors (keys, permissions, …) keep the old rule: stop after
+ * maxErrorStreakMs (180 s).
+ *
+ * Hedges "unknown to the exchange" (2026-10-30): after a timed-out send MEXC answered "unknown" for hedges it filled
+ * 0.3 s later (3 times in the 33 h run). A hedge is now declared failed only after hedgeUnknownGraceMs (10 s) of
+ * "unknown"; a fill that still arrives for a failed hedge is booked without releasing its quantity a second time.
+ * Quote fills that offset each other (a buy and a sell still open while no hedge is in flight) are closed against
+ * each other at the XRPUSDT mid ("netted"), so a later hedge is never paired with a fill from an hour ago; netted
+ * round trips are left out of hedge speed and slippage.
+ *
+ * Hourly quiet window (OFF by default; --quiet-hourly / the dashboard switch): on the Tokyo VPS, network errors and
+ * delayed requests cluster in minutes :00-:09 of every hour, and round trips there lost money (49 h run: -12.7 bps
+ * vs +10.3 bps the rest of the hour). With the switch on, all quotes are cancelled from HH:59:30 to HH:09:00
+ * (quietStartSec / quietEndSec, seconds into the hour) and nothing new is placed; hedging carries on as usual.
  *
  * Small leftovers: MEXC cannot hedge less than ~$1 (minHedgeUsd 1.05), so a partial fill below that waits for the next
  * fill. Those round trips are counted under smallLeftovers, not in hedgeDelayMs (which then shows real hedge speed).
@@ -207,6 +222,8 @@ export interface V3Config {
   hedgeMaxSpreadBps: number
   hedgeMaxWaitMs: number
   hedgeConfirmTimeoutMs: number
+  /** "Unknown to the exchange" for this long after a timed-out hedge send → declared failed (MEXC can lag). */
+  hedgeUnknownGraceMs: number
   hedgeMaxRetries: number
   maxExposureUsd: number
   maxExposureMs: number
@@ -216,10 +233,14 @@ export interface V3Config {
   reconcileMs: number
   statusEveryMs: number
   maxErrorStreakMs: number
-  /** Network errors this long with no open position → pause quoting until requests work again (see the header). */
+  /** Network errors this long → pause quoting until requests work again (see the header). */
   outagePauseAfterMs: number
   /** A paused outage longer than this stops the run. */
   maxOutageMs: number
+  /** Hourly quiet window switch (see the header): no quotes from quietStartSec to quietEndSec into every hour. */
+  quietHourly: boolean
+  quietStartSec: number
+  quietEndSec: number
   minRoundTrips: number
   /** Stop as soon as this many hedged round trips are in (0 = run the full duration). durationMs is then only a cap. */
   targetRoundTrips: number
@@ -265,6 +286,7 @@ export const DEFAULT_V3: V3Config = {
   hedgeMaxSpreadBps: 10,
   hedgeMaxWaitMs: 5_000,
   hedgeConfirmTimeoutMs: 5_000,
+  hedgeUnknownGraceMs: 10_000,
   hedgeMaxRetries: 3,
   maxExposureUsd: 3,
   maxExposureMs: 10_000,
@@ -276,6 +298,9 @@ export const DEFAULT_V3: V3Config = {
   maxErrorStreakMs: 180_000,
   outagePauseAfterMs: 30_000,
   maxOutageMs: 30 * 60_000,
+  quietHourly: false, // --quiet-hourly / the dashboard switch
+  quietStartSec: 59 * 60 + 30,
+  quietEndSec: 9 * 60,
   minRoundTrips: 30,
   targetRoundTrips: 30,
   rebalance: true,
@@ -306,7 +331,7 @@ export const EARLY_WARNING_ON_BPS = 2
 
 /** Errors that mean "MEXC unreachable for now" (outage pause), as opposed to keys, permissions or bad requests. */
 export function isNetworkError(msg: string): boolean {
-  return /timeout|timed out|aborted|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|socket|network|HTTP 5\d\d/i.test(msg)
+  return /timeout|timed out|aborted|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|socket|network|recvWindow|HTTP 5\d\d/i.test(msg)
 }
 
 /** Quote size bounds (USD per quote): MEXC's minimum order is $1, so stay clear of it after rounding. */
@@ -349,6 +374,11 @@ export function parsePairs(arg: string | undefined): string[] {
 /** Symbols whose fees the fee guard checks: hedge leg, stablecoin legs, and the quoted pairs. */
 export const FEE_GUARD_SYMBOLS = ['XRPUSDT', 'USD1USDT', 'USDCUSDT', 'XRPUSD1', 'XRPUSDC']
 
+/** Seconds into the hour as ":mm:ss". */
+function mmss(sec: number): string {
+  return `:${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
+}
+
 /* ================= engine ================= */
 
 type QuoteState = 'placing' | 'open' | 'cancelling' | 'closed'
@@ -376,6 +406,8 @@ interface Hedge {
   executed: number
   placedAt: number
   state: 'sending' | 'sent' | 'done' | 'failed'
+  /** First time the exchange answered "unknown" for it (after a timed-out send). */
+  unknownSince?: number
 }
 
 /** One of our fills, normalised from the private stream or myTrades. side = OUR side. */
@@ -415,6 +447,8 @@ interface QuoteFillRec {
   hedgeDoneAt?: number
   /** Part of it waited as a leftover below minHedgeUsd (unhedgeable) for the next fill. */
   smallLeftover?: boolean
+  /** Part of it was closed against an opposite quote fill, not by a hedge. */
+  netted?: boolean
 }
 
 export interface RoundTrip {
@@ -430,6 +464,8 @@ export interface RoundTrip {
   raceLost: boolean
   /** It waited as a leftover below minHedgeUsd: its delay is not hedge speed (summary: smallLeftovers). */
   smallLeftoverWait: boolean
+  /** (Partly) closed against an opposite quote fill at the XRPUSDT mid: no hedge speed or slippage (summary: netted). */
+  netted: boolean
 }
 
 export interface Rebalance {
@@ -474,6 +510,8 @@ export interface DashboardState {
   guard: { bidsOffMs: number; asksOffMs: number; triggers: number; leaderTriggers: number; momentumOn: boolean; leaderOn: boolean }
   /** Network-outage pause: paused now (for how long), and how many outages so far. */
   outage: { paused: boolean; forMs: number; count: number }
+  /** Hourly quiet window: switch on, inside the window now, windows so far. */
+  quiet: { on: boolean; active: boolean; count: number }
   balances: Record<string, number>
   totals: {
     quoteFills: number
@@ -576,6 +614,8 @@ export class MakerProbeV3 {
   private rebalanceDisabled = false
   readonly rebalances: Rebalance[] = []
   private resyncRequested = false
+  private quietActive = false
+  private quietWindows = 0
   private serverOffsetMs: number
   feeRegimeChanged = false
   stopReason = ''
@@ -866,14 +906,16 @@ export class MakerProbeV3 {
 
     // Hedge fill?
     if (f.symbol === this.hedge.symbol && h) {
+      // A hedge declared failed already released its quantity: its late fill only moves the exposure.
+      const late = h.state === 'failed'
       h.executed += f.qty
       this.hedgeFailStreak = 0
       this.exposureXrp += signed
-      this.pendingHedgeXrp -= signed
-      if (h.executed >= h.qty - 1e-9) h.state = 'done'
+      if (!late) this.pendingHedgeXrp -= signed
+      if (!late && h.executed >= h.qty - 1e-9) h.state = 'done'
       this.allocateHedge(f, t)
-      this.d.event({ type: 'hedgeFill', ...f, t })
-      this.d.log(`HEDGE FILL ${f.side} ${f.qty} ${f.symbol} @ ${f.price} (${f.source}); exposure ${this.exposureXrp.toFixed(4)} XRP`)
+      this.d.event({ type: 'hedgeFill', ...f, t, late })
+      this.d.log(`HEDGE FILL ${f.side} ${f.qty} ${f.symbol} @ ${f.price} (${f.source}${late ? '; LATE: this hedge had been declared failed' : ''}); exposure ${this.exposureXrp.toFixed(4)} XRP`)
       return
     }
 
@@ -921,33 +963,59 @@ export class MakerProbeV3 {
       // A BUY on the thin pair is hedged by a SELL on XRPUSDT, and vice versa.
       if ((r.side === 'BUY') === (f.side === 'BUY')) continue
       const take = Math.min(left, r.remaining)
-      const thinUsd = r.price * r.quoteUsd
-      const pnl = r.side === 'BUY' ? take * (f.price - thinUsd) : take * (thinUsd - f.price)
-      r.pnlUsd += pnl
-      r.hedgeNotionalUsd += take * f.price
-      r.remaining -= take
       left -= take
-      this.realizedUsd += pnl
-      if (r.remaining <= 1e-12) {
-        r.hedgeDoneAt = t
-        const usd = r.qty * thinUsd
-        const hedgePx = r.hedgeNotionalUsd / r.qty
-        this.roundTrips.push({
-          symbol: r.symbol,
-          side: r.side,
-          usd,
-          pnlUsd: r.pnlUsd,
-          pnlBps: (r.pnlUsd / usd) * 1e4,
-          edgeAtFillBps: r.fairAtFill === null ? null : edgeBps(r.side, r.price, r.fairAtFill),
-          hedgeDelayMs: t - r.t,
-          hedgeSlippageBps: r.xrpUsdtMidAtFill === null ? null : ((r.side === 'BUY' ? r.xrpUsdtMidAtFill - hedgePx : hedgePx - r.xrpUsdtMidAtFill) / r.xrpUsdtMidAtFill) * 1e4,
-          jump: r.fairMove1sBps !== null && r.fairMove1sBps < -5,
-          raceLost: r.raceLost,
-          smallLeftoverWait: r.smallLeftover === true,
-        })
-        this.d.event({ type: 'roundTrip', ...this.roundTrips.at(-1)! })
-      }
+      this.settle(r, take, f.price, t)
     }
+  }
+
+  /**
+   * With no hedge in flight, the open quote fills ARE the exposure, so a buy and a sell still open offset each other:
+   * close them against each other at the XRPUSDT mid (their combined P&L is exact; the mid only splits it).
+   */
+  private netOffsettingFills(): void {
+    const m = this.hedgeMid()
+    if (m === null) return
+    const t = this.d.now()
+    for (;;) {
+      const b = this.quoteFills.find((r) => r.side === 'BUY' && r.remaining > 1e-12)
+      const s = this.quoteFills.find((r) => r.side === 'SELL' && r.remaining > 1e-12)
+      if (!b || !s) return
+      const take = Math.min(b.remaining, s.remaining)
+      b.netted = s.netted = true
+      this.settle(b, take, m, t)
+      this.settle(s, take, m, t)
+    }
+  }
+
+  /** Close `take` of a quote fill at `hedgePx` (USDT per XRP); a fully closed fill becomes a round trip. */
+  private settle(r: QuoteFillRec, take: number, hedgePx: number, t: number): void {
+    const thinUsd = r.price * r.quoteUsd
+    const pnl = r.side === 'BUY' ? take * (hedgePx - thinUsd) : take * (thinUsd - hedgePx)
+    r.pnlUsd += pnl
+    r.hedgeNotionalUsd += take * hedgePx
+    r.remaining -= take
+    this.realizedUsd += pnl
+    if (r.remaining > 1e-12) return
+    r.hedgeDoneAt = t
+    const usd = r.qty * thinUsd
+    const avgPx = r.hedgeNotionalUsd / r.qty
+    const netted = r.netted === true
+    this.roundTrips.push({
+      symbol: r.symbol,
+      side: r.side,
+      usd,
+      pnlUsd: r.pnlUsd,
+      pnlBps: (r.pnlUsd / usd) * 1e4,
+      edgeAtFillBps: r.fairAtFill === null ? null : edgeBps(r.side, r.price, r.fairAtFill),
+      hedgeDelayMs: t - r.t,
+      hedgeSlippageBps:
+        netted || r.xrpUsdtMidAtFill === null ? null : ((r.side === 'BUY' ? r.xrpUsdtMidAtFill - avgPx : avgPx - r.xrpUsdtMidAtFill) / r.xrpUsdtMidAtFill) * 1e4,
+      jump: r.fairMove1sBps !== null && r.fairMove1sBps < -5,
+      raceLost: r.raceLost,
+      smallLeftoverWait: r.smallLeftover === true,
+      netted,
+    })
+    this.d.event({ type: 'roundTrip', ...this.roundTrips.at(-1)! })
   }
 
   private netExposure(): number {
@@ -961,6 +1029,7 @@ export class MakerProbeV3 {
   /** Send a hedge if net exposure (incl. hedges in flight) is worth ≥ minHedgeUsd. Never more than the exposure. */
   maybeHedge(): void {
     if (this.hedgeInFlight()) return
+    this.netOffsettingFills()
     const midPx = this.hedgeMid()
     const x = this.tops.get(this.hedge.symbol)
     if (midPx === null || !x) return
@@ -1031,14 +1100,25 @@ export class MakerProbeV3 {
     }
   }
 
-  /** For hedges sent > confirm timeout ago and not fully executed: ask the exchange before doing anything else. */
-  private async confirmHedges(t: number): Promise<void> {
+  /**
+   * For hedges sent > confirm timeout ago and not fully executed: ask the exchange before doing anything else.
+   * "Unknown" counts as failed only after hedgeUnknownGraceMs (MEXC has filled such hedges a moment later), unless
+   * `final` (shutdown).
+   */
+  private async confirmHedges(t: number, final = false): Promise<void> {
     const ex = this.d.ex
     if (!ex) return
     for (const h of this.hedges.values()) {
       if (h.state !== 'sent' || t - h.placedAt < this.cfg.hedgeConfirmTimeoutMs) continue
       const st = await ex.orderStatus(this.hedge.symbol, h.clientOrderId)
       if (st?.orderId && !h.orderId) h.orderId = st.orderId // a timed-out send that did reach the exchange
+      if (st === null && !final) {
+        if (h.unknownSince === undefined) {
+          h.unknownSince = t
+          this.d.log(`hedge ${h.clientOrderId} not found on the exchange yet; checking again for ${this.cfg.hedgeUnknownGraceMs / 1000} s before declaring it failed`)
+        }
+        if (t - h.unknownSince < this.cfg.hedgeUnknownGraceMs) continue
+      }
       if (st === null || st.status === 'CANCELED' || st.status === 'REJECTED' || st.status === 'EXPIRED') {
         // Never executed (or only partly; myTrades will deliver what did): release the rest and retry.
         if (st && st.executedQty > h.executed) await this.pollMyTrades()
@@ -1093,6 +1173,7 @@ export class MakerProbeV3 {
 
   async tick(): Promise<void> {
     const t = this.d.now()
+    this.updateQuietWindow(t)
     // Fills can be reported up to minutes late (myTrades backup): keep 10 minutes of fair values, drop the rest.
     for (const line of this.fairLine.values()) {
       const cut = line.findIndex((x) => x.t >= t - 600_000)
@@ -1120,7 +1201,7 @@ export class MakerProbeV3 {
       }
       this.maybeHedge()
       const leaderOk = this.leaderFresh(t)
-      if (!this.stopping && !this.outagePaused && !this.marketDown && this.privateUp && !this.exposureBlocked && leaderOk) await this.placeWanted(t)
+      if (!this.stopping && !this.outagePaused && !this.quietActive && !this.marketDown && this.privateUp && !this.exposureBlocked && leaderOk) await this.placeWanted(t)
       this.errorSince = null
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -1132,15 +1213,17 @@ export class MakerProbeV3 {
         this.lastErrorLog = t
         this.d.log(`iteration error (streak ${(streak / 1000).toFixed(0)} s${this.outagePaused ? ', outage pause' : ', continuing'}): ${msg}`)
       }
-      if (this.hasOpenPosition() || !isNetworkError(msg)) {
-        // An open position we cannot manage, or not a network problem: the old rule.
+      if (!isNetworkError(msg)) {
+        // Not a network problem (keys, permissions, …): the old rule.
         if (streak >= this.cfg.maxErrorStreakMs) this.requestStop(`errors persisted ${(streak / 1000).toFixed(0)} s: ${msg}`)
       } else if (streak >= this.cfg.maxOutageMs) {
         this.requestStop(`network outage over ${this.cfg.maxOutageMs / 60_000} min: ${msg}`)
       } else if (!this.outagePaused && streak >= this.cfg.outagePauseAfterMs) {
+        // Even with an open position: stopping could not hedge it either; the pause settles it once MEXC answers.
+        const position = this.hasOpenPosition() ? 'open position or unconfirmed hedge (settled as soon as MEXC answers)' : 'no open position'
         this.outagePaused = true
         this.outageStartedAt = this.errorSince
-        this.d.log(`OUTAGE: MEXC unreachable for ${(streak / 1000).toFixed(0)} s, no open position — quoting paused, quotes cancelled; resumes when requests work again (stop after ${this.cfg.maxOutageMs / 60_000} min)`)
+        this.d.log(`OUTAGE: MEXC unreachable for ${(streak / 1000).toFixed(0)} s, ${position} — quoting paused, quotes cancelled; resumes when requests work again (stop after ${this.cfg.maxOutageMs / 60_000} min)`)
         this.d.event({ type: 'outage', state: 'paused', at: t })
         this.cancelAllQuotes('network outage')
       }
@@ -1175,6 +1258,29 @@ export class MakerProbeV3 {
     this.outageStartedAt = null
     this.d.log(`network back: resumed after a ${(ms / 1000).toFixed(0)} s outage (open orders reconciled, missed fills picked up)`)
     this.d.event({ type: 'outage', state: 'resumed', at: t, durationMs: ms })
+  }
+
+  /** Inside the hourly quiet window (seconds into the hour in [quietStartSec, quietEndSec), wrapping past the hour). */
+  inQuietWindow(t: number): boolean {
+    if (!this.cfg.quietHourly) return false
+    const s = Math.floor(t / 1000) % 3600
+    const { quietStartSec: a, quietEndSec: b } = this.cfg
+    return a <= b ? s >= a && s < b : s >= a || s < b
+  }
+
+  private updateQuietWindow(t: number): void {
+    const quiet = this.inQuietWindow(t)
+    if (quiet === this.quietActive) return
+    this.quietActive = quiet
+    if (quiet) {
+      this.quietWindows++
+      this.d.log(`QUIET: hourly window ${mmss(this.cfg.quietStartSec)}-${mmss(this.cfg.quietEndSec)} — quotes cancelled, hedging continues`)
+      this.d.event({ type: 'quiet', state: 'on', at: t })
+      this.cancelAllQuotes('hourly quiet window')
+    } else {
+      this.d.log('quiet window over: quoting resumes')
+      this.d.event({ type: 'quiet', state: 'off', at: t })
+    }
   }
 
   /** Exposure watchdog: over the cap for too long → cancel quotes and pause quoting until hedged back down. */
@@ -1273,7 +1379,7 @@ export class MakerProbeV3 {
     for (let i = 0; i < 3 && this.hedgeInFlight(); i++) {
       await new Promise((r) => setTimeout(r, 1_500))
       await this.pollMyTrades().catch(() => {})
-      await this.confirmHedges(this.d.now() + this.cfg.hedgeConfirmTimeoutMs).catch(() => {})
+      await this.confirmHedges(this.d.now() + this.cfg.hedgeConfirmTimeoutMs, i === 2).catch(() => {})
     }
     this.maybeHedge()
     await this.flush()
@@ -1579,7 +1685,7 @@ export class MakerProbeV3 {
       const s = [...xs].sort((a, b) => a - b)
       return s[Math.min(s.length - 1, Math.floor(f * (s.length - 1)))]!
     }
-    const delays = rts.filter((r) => !r.smallLeftoverWait).map((r) => r.hedgeDelayMs)
+    const delays = rts.filter((r) => !r.smallLeftoverWait && !r.netted).map((r) => r.hedgeDelayMs)
     const leftoverWaits = rts.filter((r) => r.smallLeftoverWait).map((r) => r.hedgeDelayMs)
     const outages = [...this.outageDurations, ...(this.outagePaused && this.outageStartedAt !== null ? [now - this.outageStartedAt] : [])]
     const lat = [...this.cancelLatencies].sort((a, b) => a - b)
@@ -1622,6 +1728,10 @@ export class MakerProbeV3 {
         /** Round trips that waited as an unhedgeable leftover (< minHedgeUsd) for the next fill. */
         smallLeftovers: { roundTrips: leftoverWaits.length, maxWaitMs: leftoverWaits.length ? Math.max(...leftoverWaits) : null, maxUsd: this.maxSmallLeftoverUsd },
         outages: { count: outages.length, totalMs: outages.reduce((a, b) => a + b, 0), longestMs: outages.length ? Math.max(...outages) : null },
+        /** Round trips closed against an opposite quote fill (no hedge involved). */
+        netted: { roundTrips: rts.filter((r) => r.netted).length },
+        /** Hourly quiet windows entered (0 with the switch off). */
+        quietWindows: this.quietWindows,
         fillsAfterJump: rts.filter((r) => r.jump).length,
         fillsRaceLost: rts.filter((r) => r.raceLost).length,
         feesUsd: this.feesUsd,
@@ -1693,6 +1803,7 @@ export class MakerProbeV3 {
       exposure: { xrp: this.exposureXrp, usd: Math.abs(this.exposureXrp) * (this.hedgeMid() ?? 0), maxUsd: this.maxExposureUsdSeen, blocked: this.exposureBlocked },
       guard: { bidsOffMs: Math.max(0, this.guardUntil.BUY - this.d.now()), asksOffMs: Math.max(0, this.guardUntil.SELL - this.d.now()), triggers: this.guardTriggers, leaderTriggers: this.leaderTriggers, momentumOn: this.cfg.guardMoveBps > 0, leaderOn: this.cfg.leaderGuardBps > 0 },
       outage: { paused: this.outagePaused, forMs: this.outagePaused && this.outageStartedAt !== null ? this.d.now() - this.outageStartedAt : 0, count: this.outageDurations.length + (this.outagePaused ? 1 : 0) },
+      quiet: { on: this.cfg.quietHourly, active: this.quietActive, count: this.quietWindows },
       balances: Object.fromEntries(Object.entries(this.balances?.free ?? {}).filter(([a]) => assets.has(a))),
       totals: {
         quoteFills: t.quoteFills,
@@ -1721,7 +1832,7 @@ export class MakerProbeV3 {
       `STATUS ${hms} | fills ${t.quoteFills} round trips ${t.roundTrips} | P&L $${t.realizedUsd.toFixed(4)} (mean ${fmtS(t.meanPnlBps)} bps/rt) | ` +
       `edge@fill ${fmtS(t.meanEdgeAtFillBps)} | hedge p50 ${t.hedgeDelayMs.p50 ?? 'n/a'} ms slip ${fmtS(t.meanHedgeSlippageBps)} | ` +
       `exposure ${t.exposureXrp.toFixed(3)} XRP (max $${t.maxExposureUsd.toFixed(2)}) | jump ${t.fillsAfterJump} race ${t.fillsRaceLost} | ` +
-      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''} | guard ${this.guardTriggers} | early ${this.leaderTriggers} | outages ${this.outageDurations.length}${this.outagePaused ? ' (PAUSED)' : ''}`
+      `placements ${t.placements} | open ${this.liveQuotes().length} | rebal ${t.rebalance.conversions}${t.rebalance.disabled ? ' (OFF)' : ''} | guard ${this.guardTriggers} | early ${this.leaderTriggers} | outages ${this.outageDurations.length}${this.outagePaused ? ' (PAUSED)' : ''}${this.cfg.quietHourly ? ` | quiet ${this.quietWindows}${this.quietActive ? ' (NOW)' : ''}` : ''}`
     )
   }
 }
@@ -1789,6 +1900,7 @@ async function main(): Promise<void> {
       'early-warning-bps': { type: 'string' },
       leader: { type: 'string' },
       'no-rebalance': { type: 'boolean' },
+      'quiet-hourly': { type: 'boolean' },
       'round-trips': { type: 'string' },
       'no-dashboard': { type: 'boolean' },
     },
@@ -1805,6 +1917,7 @@ async function main(): Promise<void> {
       values['early-warning-bps'] !== undefined ? Number(values['early-warning-bps']) : values['early-warning'] === true ? EARLY_WARNING_ON_BPS : DEFAULT_V3.leaderGuardBps,
     leaderFeed: values.leader === undefined ? DEFAULT_V3.leaderFeed : values.leader === 'binance-perp' || values.leader === 'binance-spot' ? values.leader : (() => { throw new Error(`--leader must be binance-spot or binance-perp`) })(),
     rebalance: values['no-rebalance'] !== true,
+    quietHourly: values['quiet-hourly'] === true,
     targetRoundTrips: values['round-trips'] ? Number(values['round-trips']) : DEFAULT_V3.targetRoundTrips,
   }
   const cfg = scaledToOrderSize(base, values['order-usd'] ? Number(values['order-usd']) : DEFAULT_V3.orderUsd)
@@ -1958,6 +2071,7 @@ async function main(): Promise<void> {
       ? `v3.3 early warning: ${LEADER_FEEDS[cfg.leaderFeed].label} ≥ ${cfg.leaderGuardBps} bps in ${cfg.leaderWindowMs} ms pulls that side ${cfg.leaderPauseMs / 1000} s; no quoting without a Binance price fresher than ${cfg.leaderStaleMs / 1000} s`
       : 'Binance early warning off',
   )
+  log(cfg.quietHourly ? `hourly quiet window ON: no quotes from ${mmss(cfg.quietStartSec)} to ${mmss(cfg.quietEndSec)} of every hour` : 'hourly quiet window off')
   log(cfg.minMarketSpreadBps > 0 ? `spread rule (v3.1): a pair is quoted only while its market spread is ≥ ${cfg.minMarketSpreadBps} bps` : 'spread rule off (--min-spread-bps 0)')
   log(`clock offset vs MEXC ${serverOffsetMs.toFixed(0)} ms (rtt ${rttMs.toFixed(0)} ms)`)
   log(`to stop cleanly: create ${STOP_FILE} (or press Ctrl+C once when run with plain node)`)

@@ -255,6 +255,8 @@ export const ProbeSnapshotEventSchema = z.object({
     .optional(),
   /** Network-outage pause (paused now, for how long, outages so far). Optional: older bots omit it. */
   outage: z.object({ paused: z.boolean(), forMs: z.number().int().nonnegative(), count: z.number().int().nonnegative() }).optional(),
+  /** Hourly quiet window (switch on, inside it now, windows so far). Optional: older bots omit it. */
+  quiet: z.object({ on: z.boolean(), active: z.boolean(), count: z.number().int().nonnegative() }).optional(),
   /** Free balances by asset as last read from the exchange (empty in paper mode). */
   balances: z.record(z.string(), DecimalStringSchema),
   totals: z.object({
@@ -369,6 +371,8 @@ export const ServiceRunSchema = z.object({
   pairs: z.array(z.string()).optional(),
   /** Binance early-warning switch (optional: older services omit it). */
   earlyWarning: z.boolean().optional(),
+  /** Hourly quiet-window switch (optional: older services omit it). */
+  quietHourly: z.boolean().optional(),
 })
 
 export const ServiceLastRunSchema = z.object({
@@ -485,6 +489,8 @@ export const CommandSchema = z.discriminatedUnion('cmd', [
     pairs: z.array(QuotePairSchema).min(1).optional(),
     /** Binance early-warning switch (2 bps / 200 ms); default off. */
     earlyWarning: z.boolean().optional(),
+    /** Hourly quiet window (no quotes HH:59:30-HH:09:00); default off. */
+    quietHourly: z.boolean().optional(),
   }),
   z.object({ cmd: z.literal('stop') }),
   /** Rejected while a position is open, or when switching to live without ALLOW_LIVE=true. */

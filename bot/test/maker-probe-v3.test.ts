@@ -223,8 +223,8 @@ describe('maker probe v3 — hedging', () => {
     expect(engine.roundTrips).toHaveLength(1)
   })
 
-  it('a hedge the exchange never received is released and retried', async () => {
-    const { ex, engine, run, fill } = setup()
+  it('a hedge the exchange never received is released and retried, after the "unknown" grace period', async () => {
+    const { ex, engine, run, fill, logs } = setup()
     await run(1)
     ex.hedgeMode = 'timeout'
     ex.status = null // unknown to the exchange
@@ -232,9 +232,52 @@ describe('maker probe v3 — hedging', () => {
     engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: ex.open.get(buy.clientOrderId)!.orderId, side: 'BUY', price: 1.3704, qty: 1.45 }))
     await engine.flush()
     ex.hedgeMode = 'ok'
-    await run(7)
+    await run(12)
+    expect(logs.some((l) => /not found on the exchange yet; checking again for 10 s/.test(l))).toBe(true)
+    expect(ex.hedgesSent.length).toBe(1) // still within the grace period
+    await run(5)
     expect(ex.hedgesSent.length).toBe(2)
     expect(ex.hedgesSent[1]).toMatchObject({ side: 'SELL', quantity: '1.45' })
+  })
+
+  it('"unknown" right after a timed-out send, then the hedge fills: no failure, no second hedge (33 h live run)', async () => {
+    const { ex, engine, run, fill, logs } = setup()
+    await run(1)
+    ex.hedgeMode = 'timeout'
+    ex.status = null
+    const buy = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: ex.open.get(buy.clientOrderId)!.orderId, side: 'BUY', price: 1.3704, qty: 1.45 }))
+    await engine.flush()
+    await run(7) // confirmed once: unknown
+    const h = ex.hedgesSent[0]!
+    engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: 'hL', tradeId: 'hL', clientOrderId: h.clientOrderId, side: 'SELL', price: 1.3713, qty: 1.45, isMaker: false }))
+    await run(20)
+    expect(logs.some((l) => l.startsWith('HEDGE FAILED'))).toBe(false)
+    expect(ex.hedgesSent).toHaveLength(1)
+    expect(engine.exposureXrp).toBeCloseTo(0, 9)
+    expect(engine.roundTrips).toHaveLength(1)
+  })
+
+  it('a late fill of a hedge already declared failed is booked once and does not distort the next hedge', async () => {
+    const { ex, engine, run, fill, logs } = setup({ hedgeMaxRetries: 1000 })
+    await run(1)
+    ex.hedgeMode = 'timeout'
+    ex.status = null
+    const buy = ex.placed.find((p) => p.symbol === 'XRPUSD1' && p.side === 'BUY')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: ex.open.get(buy.clientOrderId)!.orderId, side: 'BUY', price: 1.3704, qty: 1.45 }))
+    await engine.flush()
+    await run(17) // the first hedge is declared failed; a retry is out (also timing out)
+    expect(logs.some((l) => l.startsWith('HEDGE FAILED'))).toBe(true)
+    // The first one did execute after all.
+    const first = ex.hedgesSent[0]!
+    engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: 'hLate', tradeId: 'hLate', clientOrderId: first.clientOrderId, side: 'SELL', price: 1.3713, qty: 1.45, isMaker: false }))
+    expect(logs.some((l) => /LATE: this hedge had been declared failed/.test(l))).toBe(true)
+    expect(engine.exposureXrp).toBeCloseTo(0, 9)
+    expect(engine.roundTrips).toHaveLength(1)
+    // The retry is declared failed too: nothing is left to hedge (a double release would send another SELL).
+    const n = ex.hedgesSent.length
+    await run(20)
+    expect(ex.hedgesSent).toHaveLength(n)
   })
 
   it('counts a fill reported twice (stream + REST, different formats) only once', async () => {
@@ -813,6 +856,7 @@ describe('network outages', () => {
     expect(isNetworkError('fetch failed')).toBe(true)
     expect(isNetworkError('GET /api/v3/myTrades: HTTP 503 Service Unavailable')).toBe(true)
     expect(isNetworkError('connect ECONNREFUSED 1.2.3.4:443')).toBe(true)
+    expect(isNetworkError('GET /api/v3/myTrades: HTTP 400 Timestamp for this request is outside of the recvWindow.')).toBe(true)
     expect(isNetworkError('GET /api/v3/myTrades: HTTP 401 Unauthorized')).toBe(false)
     expect(isNetworkError('POST /api/v3/order: HTTP 400 Insufficient balance')).toBe(false)
   })
@@ -870,15 +914,20 @@ describe('network outages', () => {
     expect(engine.stopReason).toMatch(/^errors persisted 18\d s: .*401/)
   })
 
-  it('with an open position: no pause, the old 180 s stop', async () => {
+  it('with an open position: pauses too (no 180 s stop), and hedges it as soon as MEXC answers', async () => {
     const { ex, engine, run, fill, logs } = setup({ hedgeMaxRetries: 1000 })
     await run(3)
     const buy = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
     ex.netDown = TIMEOUT
     engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: buy.orderId, side: 'BUY', price: buy.price, qty: buy.origQty }))
-    await run(185)
-    expect(logs.some((l) => l.startsWith('OUTAGE'))).toBe(false)
-    expect(engine.stopping).toBe(true)
+    await run(240)
+    expect(logs.some((l) => /^OUTAGE: .*open position or unconfirmed hedge/.test(l))).toBe(true)
+    expect(engine.stopping).toBe(false)
+    ex.netDown = null
+    ex.status = null
+    await run(20)
+    expect(logs.some((l) => l.startsWith('network back'))).toBe(true)
+    expect(ex.hedgesSent.at(-1)).toMatchObject({ side: 'SELL', quantity: buy.origQty.toFixed(2) })
   })
 })
 
@@ -900,5 +949,89 @@ describe('small leftovers', () => {
     expect(s.smallLeftovers.maxWaitMs).toBeGreaterThanOrEqual(60_000)
     expect(s.smallLeftovers.maxUsd).toBeCloseTo(0.5 * 1.3714, 2)
     expect(s.hedgeDelayMs.max).toBeLessThan(60_000) // only the promptly hedged fill
+  })
+})
+
+describe('netting offsetting quote fills', () => {
+  it('a leftover buy and a later sell close against each other instead of waiting for a hedge forever', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    const buy = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
+    const sell = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'SELL')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: buy.orderId, tradeId: 'b1', side: 'BUY', price: buy.price, qty: 0.5 })) // unhedgeable alone
+    await run(30)
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: sell.orderId, tradeId: 's1', side: 'SELL', price: sell.price, qty: 1.4 }))
+    await engine.flush()
+    expect(engine.roundTrips).toHaveLength(1) // the buy: closed against the sell
+    expect(engine.roundTrips[0]).toMatchObject({ side: 'BUY', netted: true, hedgeSlippageBps: null })
+    expect(ex.hedgesSent).toEqual([expect.objectContaining({ side: 'BUY', quantity: '0.90' })]) // only the rest
+    engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: 'h1', tradeId: 'h1', clientOrderId: ex.hedgesSent[0]!.clientOrderId, side: 'BUY', price: 1.3715, qty: 0.9, isMaker: false }))
+    expect(engine.roundTrips).toHaveLength(2)
+    expect(engine.roundTrips[1]).toMatchObject({ side: 'SELL', netted: true })
+    // Combined P&L is exact: the mid used for netting cancels out.
+    const usd1 = (1.0002 + 1.00021) / 2
+    const want = 0.5 * (sell.price - buy.price) * usd1 + 0.9 * (sell.price * usd1 - 1.3715)
+    expect(engine.roundTrips.reduce((a, r) => a + r.pnlUsd, 0)).toBeCloseTo(want, 9)
+    const t = engine.summary().totals
+    expect(t.netted.roundTrips).toBe(2)
+    expect(t.hedgeDelayMs.max).toBeNull() // netted waits are not hedge speed
+  })
+
+  it('does not net while a hedge is in flight (that hedge belongs to the first fill)', async () => {
+    const { ex, engine, run, fill } = setup()
+    await run(1)
+    const buy = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
+    const sell = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'SELL')!
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: buy.orderId, tradeId: 'b1', side: 'BUY', price: buy.price, qty: 1.45 }))
+    await engine.flush()
+    expect(ex.hedgesSent).toHaveLength(1)
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: sell.orderId, tradeId: 's1', side: 'SELL', price: sell.price, qty: 1.45 }))
+    expect(engine.roundTrips).toHaveLength(0)
+    engine.onOwnFill(fill({ symbol: 'XRPUSDT', orderId: 'h1', tradeId: 'h1', clientOrderId: ex.hedgesSent[0]!.clientOrderId, side: 'SELL', price: 1.3713, qty: 1.45, isMaker: false }))
+    await run(1)
+    expect(engine.roundTrips.map((r) => [r.side, r.netted])).toEqual([['BUY', false]])
+    expect(ex.hedgesSent.at(-1)).toMatchObject({ side: 'BUY', quantity: '1.45' }) // the sell gets its own hedge
+  })
+})
+
+describe('hourly quiet window', () => {
+  // The test clock starts at :53:20 past the hour.
+  it('off by default: quotes straight through the top of the hour', async () => {
+    const { engine, run, logs } = setup()
+    expect(engine.inQuietWindow(1_760_000_000_000 + 400_000)).toBe(false)
+    await run(420)
+    expect(logs.some((l) => l.startsWith('QUIET'))).toBe(false)
+    expect(engine.dashboardState().quiet).toEqual({ on: false, active: false, count: 0 })
+  })
+
+  it('on: cancels every quote from :59:30, places nothing until :09:00, then quotes again', async () => {
+    const { ex, engine, run, logs, clock } = setup({ quietHourly: true })
+    await run(360) // to :59:20
+    expect(engine.dashboardState().quiet.active).toBe(false)
+    const resting = [...ex.open.keys()]
+    expect(resting.length).toBeGreaterThan(0)
+    await run(15) // past :59:30
+    expect(logs.some((l) => l.startsWith('QUIET: hourly window :59:30-:09:00'))).toBe(true)
+    expect(engine.dashboardState().quiet).toEqual({ on: true, active: true, count: 1 })
+    expect(ex.cancelled).toEqual(expect.arrayContaining(resting))
+    expect(ex.open.size).toBe(0)
+    const placed = ex.placed.length
+    await run(500) // to about :08:00
+    expect(Math.floor(clock.t / 1000) % 3600).toBeLessThan(540)
+    expect(ex.placed.length).toBe(placed)
+    await run(70) // past :09:00
+    expect(logs.some((l) => l === 'quiet window over: quoting resumes')).toBe(true)
+    expect(ex.placed.length).toBeGreaterThan(placed)
+    expect(engine.summary().totals.quietWindows).toBe(1)
+  })
+
+  it('hedging continues inside the window', async () => {
+    const { ex, engine, run, fill } = setup({ quietHourly: true })
+    await run(360)
+    const buy = [...ex.open.values()].find((o) => o.symbol === 'XRPUSD1' && o.side === 'BUY')!
+    await run(15) // quiet now; the fill below raced the cancel
+    engine.onOwnFill(fill({ symbol: 'XRPUSD1', orderId: buy.orderId, tradeId: 'q1', side: 'BUY', price: buy.price, qty: buy.origQty }))
+    await engine.flush()
+    expect(ex.hedgesSent).toEqual([expect.objectContaining({ side: 'SELL', quantity: buy.origQty.toFixed(2) })])
   })
 })
