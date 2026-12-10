@@ -1,0 +1,23 @@
+# systemd unit for the bot service (tools/bot-service.ts).
+# Install: replace USER below with your Linux user name, then
+#   sudo cp deploy/xrp-bot.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now xrp-bot
+# The service never starts a trading run by itself; runs are started from the dashboard.
+# Stopping it (systemctl stop) sends SIGINT to the service AND a running probe: both clean up
+# (quotes cancelled, exposure flattened) before exiting — allow them up to 150 s.
+[Unit]
+Description=XRP bot service (starts/stops probe runs for the dashboard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=USER
+WorkingDirectory=/home/USER/xrp-usdt-scalping/bot
+ExecStart=/usr/bin/node --import tsx tools/bot-service.ts
+KillSignal=SIGINT
+TimeoutStopSec=150
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

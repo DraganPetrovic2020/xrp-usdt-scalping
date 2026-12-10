@@ -1,8 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
+  // The bot ⇄ dashboard protocol is shipped as TypeScript source from the workspace.
+  transpilePackages: ['@xrp/shared'],
   images: {
     unoptimized: true,
   },

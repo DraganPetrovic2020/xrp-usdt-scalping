@@ -1,0 +1,872 @@
+{
+  "at": "2026-10-08T22:56:15.694Z",
+  "thresholds": {
+    "universeMinVolumeUsd": 50000,
+    "legMinVolumeUsd": 5000000,
+    "wideMinVolumeUsd": 50000,
+    "wideMinSpreadBps": 15,
+    "topTriangles": 20,
+    "sampleTop": 10
+  },
+  "universe": {
+    "symbols": 1907,
+    "triangles": 38,
+    "qualifyingStatic": 26
+  },
+  "top": [
+    {
+      "wide": "ZECUSD1",
+      "base": "ZEC",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "ZECUSDT",
+          "inverted": false,
+          "volumeUsd": 9964361.74,
+          "spreadBps": 2.8730532951379333,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 56297.476596299995,
+      "wideSpreadBps": 132.245440138551,
+      "wideSpreadTicks": 1573,
+      "wideTick": 0.01,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 628.2315194642072,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "BNBUSD1",
+      "base": "BNB",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "BNBUSDT",
+          "inverted": false,
+          "volumeUsd": 28120117.5,
+          "spreadBps": 1.3577916875980536,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 378929.513168,
+      "wideSpreadBps": 94.3788090293155,
+      "wideSpreadTicks": 693,
+      "wideTick": 0.01,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 526.497809071076,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "SOLUSD1",
+      "base": "SOL",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "SOLUSDT",
+          "inverted": false,
+          "volumeUsd": 111330867.42,
+          "spreadBps": 0.9057560798868625,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 387724.2156443,
+      "wideSpreadBps": 80.40836608393192,
+      "wideSpreadTicks": 89,
+      "wideTick": 0.01,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 449.3640873752552,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "SOLBTC",
+      "base": "SOL",
+      "quote": "BTC",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "SOLUSDT",
+          "inverted": false,
+          "volumeUsd": 111330867.42,
+          "spreadBps": 0.9057560798868625,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "BTCUSDT",
+          "inverted": true,
+          "volumeUsd": 499287841.52,
+          "spreadBps": 0.0012220710174506621,
+          "takerFee": 0.0005
+        }
+      ],
+      "wideVolumeUsd": 60521.864835102206,
+      "wideSpreadBps": 50.96851270329197,
+      "wideSpreadTicks": 689,
+      "wideTick": 1e-8,
+      "wideMakerFee": 0,
+      "wideTakerFee": 0.0005,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 243.72732361272753,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "ZECUSDC",
+      "base": "ZEC",
+      "quote": "USDC",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "ZECUSDT",
+          "inverted": false,
+          "volumeUsd": 9964361.74,
+          "spreadBps": 2.8730532951379333,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USDCUSDT",
+          "inverted": true,
+          "volumeUsd": 149040677.0295,
+          "spreadBps": 0.09993853779990818,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 123897.81905100001,
+      "wideSpreadBps": 47.47142845075995,
+      "wideSpreadTicks": 562,
+      "wideTick": 0.01,
+      "wideMakerFee": 0,
+      "wideTakerFee": 0,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 241.77517360802713,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "WUSDC",
+      "base": "W",
+      "quote": "USDC",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "WUSDT",
+          "inverted": false,
+          "volumeUsd": 5115180.87915,
+          "spreadBps": 9.903931860948394,
+          "takerFee": 0.0008
+        },
+        {
+          "symbol": "USDCUSDT",
+          "inverted": true,
+          "volumeUsd": 149040677.0295,
+          "spreadBps": 0.09993853779990818,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 57202.706023639024,
+      "wideSpreadBps": 46.256525474128644,
+      "wideSpreadTicks": 70,
+      "wideTick": 0.000001,
+      "wideMakerFee": 0,
+      "wideTakerFee": 0,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 220.06191213005093,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "LITUSDC",
+      "base": "LIT",
+      "quote": "USDC",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "LITUSDT",
+          "inverted": false,
+          "volumeUsd": 17644238.1643,
+          "spreadBps": 12.980377535661926,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USDCUSDT",
+          "inverted": true,
+          "volumeUsd": 149040677.0295,
+          "spreadBps": 0.09993853779990818,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 63863.704262646,
+      "wideSpreadBps": 43.3863457366705,
+      "wideSpreadTicks": 157,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0,
+      "wideTakerFee": 0,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 208.4827109981185,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "ETHFIUSD1",
+      "base": "ETHFI",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "ETHFIUSDT",
+          "inverted": false,
+          "volumeUsd": 11292292.9657,
+          "spreadBps": 4.32494774021433,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 57546.079434878,
+      "wideSpreadBps": 43.24636009802512,
+      "wideSpreadTicks": 30,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 205.85368117470603,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "TRXUSD1",
+      "base": "TRX",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "TRXUSDT",
+          "inverted": false,
+          "volumeUsd": 6853285.3567,
+          "spreadBps": 3.003453972069215,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 389448.18898637,
+      "wideSpreadBps": 36.036036036037075,
+      "wideSpreadTicks": 12,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 201.45768662249858,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "ETHFIUSDC",
+      "base": "ETHFI",
+      "quote": "USDC",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "ETHFIUSDT",
+          "inverted": false,
+          "volumeUsd": 11292292.9657,
+          "spreadBps": 4.32494774021433,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USDCUSDT",
+          "inverted": true,
+          "volumeUsd": 149040677.0295,
+          "spreadBps": 0.09993853779990818,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 55421.769005856004,
+      "wideSpreadBps": 40.39238315060624,
+      "wideSpreadTicks": 28,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0,
+      "wideTakerFee": 0,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 191.60887212930928,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "DOTUSD1",
+      "base": "DOT",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "DOTUSDT",
+          "inverted": false,
+          "volumeUsd": 5909257.1496,
+          "spreadBps": 7.291951508521666,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 55342.284079036,
+      "wideSpreadBps": 40.09842340289766,
+      "wideSpreadTicks": 44,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 190.18942565710006,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "ADAUSD1",
+      "base": "ADA",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "ADAUSDT",
+          "inverted": false,
+          "volumeUsd": 13299600.7544,
+          "spreadBps": 4.261666311527338,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 57611.247265628,
+      "wideSpreadBps": 38.35499680375077,
+      "wideSpreadTicks": 9,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 182.5895305506011,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "PUMPUSDC",
+      "base": "PUMP",
+      "quote": "USDC",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "PUMPUSDT",
+          "inverted": false,
+          "volumeUsd": 53779006.978142,
+          "spreadBps": 3.5373187124164582,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USDCUSDT",
+          "inverted": true,
+          "volumeUsd": 149040677.0295,
+          "spreadBps": 0.09993853779990818,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 70118.27329868173,
+      "wideSpreadBps": 37.16485266790582,
+      "wideSpreadTicks": 21,
+      "wideTick": 0.000001,
+      "wideMakerFee": 0,
+      "wideTakerFee": 0,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 180.09483326553095,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "NEARUSD1",
+      "base": "NEAR",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "NEARUSDT",
+          "inverted": false,
+          "volumeUsd": 12926365.4325,
+          "spreadBps": 3.3108562978006133,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 58000.130583756996,
+      "wideSpreadBps": 37.74709446707087,
+      "wideSpreadTicks": 171,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 179.80588600976628,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "XRPUSD1",
+      "base": "XRP",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "XRPUSDT",
+          "inverted": false,
+          "volumeUsd": 53103632.0344,
+          "spreadBps": 2.1722602367761263,
+          "takerFee": 0
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 436520.1874969,
+      "wideSpreadBps": 31.85635679119577,
+      "wideSpreadTicks": 44,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 179.67002203212485,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "DOGEUSD1",
+      "base": "DOGE",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "DOGEUSDT",
+          "inverted": false,
+          "volumeUsd": 22036424.12111,
+          "spreadBps": 1.1851851851847257,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 386586.0178398322,
+      "wideSpreadBps": 31.9962078568457,
+      "wideSpreadTicks": 27,
+      "wideTick": 0.00001,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 178.7707248606257,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "NEARUSDC",
+      "base": "NEAR",
+      "quote": "USDC",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "NEARUSDT",
+          "inverted": false,
+          "volumeUsd": 12926365.4325,
+          "spreadBps": 3.3108562978006133,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USDCUSDT",
+          "inverted": true,
+          "volumeUsd": 149040677.0295,
+          "spreadBps": 0.09993853779990818,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 265054.968956754,
+      "wideSpreadBps": 32.47004252029461,
+      "wideSpreadTicks": 147,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0,
+      "wideTakerFee": 0,
+      "wideOrderTypes": [
+        "LIMIT",
+        "LIMIT_MAKER"
+      ],
+      "score": 176.09600211071705,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "DOTUSDC",
+      "base": "DOT",
+      "quote": "USDC",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "DOTUSDT",
+          "inverted": false,
+          "volumeUsd": 5909257.1496,
+          "spreadBps": 7.291951508521666,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USDCUSDT",
+          "inverted": true,
+          "volumeUsd": 149040677.0295,
+          "spreadBps": 0.09993853779990818,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 61052.609964096,
+      "wideSpreadBps": 36.47970816233473,
+      "wideSpreadTicks": 40,
+      "wideTick": 0.0001,
+      "wideMakerFee": 0,
+      "wideTakerFee": 0,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 174.58135332079863,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "ETHUSD1",
+      "base": "ETH",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "ETHUSDT",
+          "inverted": false,
+          "volumeUsd": 533840614.97,
+          "spreadBps": 0.040400694084806225,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 391445.90621329995,
+      "wideSpreadBps": 30.216240017127998,
+      "wideSpreadTicks": 748,
+      "wideTick": 0.01,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 168.98954562561445,
+      "qualifies": true,
+      "rejectReasons": []
+    },
+    {
+      "wide": "ENAUSD1",
+      "base": "ENA",
+      "quote": "USD1",
+      "via": "USDT",
+      "legs": [
+        {
+          "symbol": "ENAUSDT",
+          "inverted": false,
+          "volumeUsd": 52476582.68504,
+          "spreadBps": 4.821135859607993,
+          "takerFee": 0.0005
+        },
+        {
+          "symbol": "USD1USDT",
+          "inverted": true,
+          "volumeUsd": 6625080.82056,
+          "spreadBps": 0.10001150132219697,
+          "takerFee": 0
+        }
+      ],
+      "wideVolumeUsd": 55175.882745196395,
+      "wideSpreadBps": 35.190050374798545,
+      "wideSpreadTicks": 73,
+      "wideTick": 0.00001,
+      "wideMakerFee": 0.0001,
+      "wideTakerFee": 0.0001,
+      "wideOrderTypes": [
+        "LIMIT",
+        "MARKET",
+        "LIMIT_MAKER"
+      ],
+      "score": 166.8626733634569,
+      "qualifies": true,
+      "rejectReasons": []
+    }
+  ],
+  "sampled": [
+    {
+      "symbol": "ZECUSD1",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 130.9743417742757,
+      "medianBps": 134.0427046198982,
+      "maxBps": 137.38795342213362,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 56321.7339277,
+      "volumeUsdEnd": 56218.525281899994,
+      "meetsAll": true
+    },
+    {
+      "symbol": "BNBUSD1",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 92.91568887528538,
+      "medianBps": 94.8448084165394,
+      "maxBps": 194.70309145849583,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 378929.513168,
+      "volumeUsdEnd": 375380.01365589997,
+      "meetsAll": true
+    },
+    {
+      "symbol": "SOLUSD1",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 76.87785465563192,
+      "medianBps": 80.3212851405623,
+      "maxBps": 81.38903960933314,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 387724.2156443,
+      "volumeUsdEnd": 384212.41198519996,
+      "meetsAll": true
+    },
+    {
+      "symbol": "SOLBTC",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 50.96851270329197,
+      "medianBps": 50.96851270329197,
+      "maxBps": 50.96851270329197,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 60521.864835102206,
+      "volumeUsdEnd": 60681.8253905576,
+      "meetsAll": true
+    },
+    {
+      "symbol": "ZECUSDC",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 26.6685735678267,
+      "medianBps": 45.921313103822015,
+      "maxBps": 67.48890651099225,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 123919.58253600002,
+      "volumeUsdEnd": 123714.4354236,
+      "meetsAll": true
+    },
+    {
+      "symbol": "WUSDC",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 36.75264159611504,
+      "medianBps": 39.964621482622135,
+      "maxBps": 48.88360417492365,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 57202.706023639024,
+      "volumeUsdEnd": 57290.95834917769,
+      "meetsAll": true
+    },
+    {
+      "symbol": "LITUSDC",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 33.56495929208511,
+      "medianBps": 40.87729026726469,
+      "maxBps": 50.286857349243625,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 63863.704262646,
+      "volumeUsdEnd": 64060.362114966,
+      "meetsAll": true
+    },
+    {
+      "symbol": "ETHFIUSD1",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 31.622825930716974,
+      "medianBps": 34.75993935239236,
+      "maxBps": 44.6911266488862,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 57546.079434878,
+      "volumeUsdEnd": 57290.395263230996,
+      "meetsAll": true
+    },
+    {
+      "symbol": "TRXUSD1",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 36.036036036037075,
+      "medianBps": 36.046860919195986,
+      "maxBps": 36.046860919195986,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 389457.84102452896,
+      "volumeUsdEnd": 385913.418353915,
+      "meetsAll": true
+    },
+    {
+      "symbol": "ETHFIUSDC",
+      "samples": 60,
+      "failed": 0,
+      "minBps": 31.63646821972936,
+      "medianBps": 34.47534299846282,
+      "maxBps": 44.43488855443261,
+      "shareAtLeastMinPct": 100,
+      "volumeUsdStart": 55421.769005856004,
+      "volumeUsdEnd": 55439.215616052,
+      "meetsAll": true
+    }
+  ],
+  "verdict": "10 candidates meet all criteria: ZECUSD1, BNBUSD1, SOLUSD1, SOLBTC, ZECUSDC, WUSDC, LITUSDC, ETHFIUSD1, TRXUSD1, ETHFIUSDC",
+  "meetsAll": [
+    "ZECUSD1",
+    "BNBUSD1",
+    "SOLUSD1",
+    "SOLBTC",
+    "ZECUSDC",
+    "WUSDC",
+    "LITUSDC",
+    "ETHFIUSD1",
+    "TRXUSD1",
+    "ETHFIUSDC"
+  ]
+}

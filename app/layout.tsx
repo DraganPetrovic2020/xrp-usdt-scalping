@@ -3,8 +3,8 @@ import type { Metadata, Viewport } from 'next'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'XRP/USDT Scalper | MEXC Trading Terminal',
-  description: 'Real-time XRP/USDT scalping dashboard with order book, OBI signals and positions.',
+  title: 'XRP Cross-Pair Maker | MEXC Bot Dashboard',
+  description: 'Live dashboard for the XRP cross-pair maker bot on MEXC: quotes, hedges, exposure and round trips.',
   generator: 'v0.app',
   icons: {
     icon: [

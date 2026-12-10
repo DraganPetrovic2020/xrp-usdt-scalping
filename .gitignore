@@ -13,3 +13,18 @@ __v0_jsx-dev-runtime.ts
 node_modules
 .next/
 .DS_Store
+# Bot runtime data (SQLite DB, backups, recordings) and secrets
+bot/data/
+*.db
+*.db-wal
+*.db-shm
+.env
+
+# Replay fixtures: only compressed frames are committable (frames.ndjson.gz)
+bot/test/fixtures/mexc-recordings/*/frames.ndjson
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Archives (repo exports, copies of live run data from bot/data/)
+*.zip

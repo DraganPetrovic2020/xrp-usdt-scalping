@@ -1,5 +1,13 @@
+packages:
+  - bot
+  - shared
+
 pmOnFail: ignore
 
 minimumReleaseAgeExclude:
   - '@next/*'
   - next
+
+allowBuilds:
+  esbuild: true
+  better-sqlite3: true

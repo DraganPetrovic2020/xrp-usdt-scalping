@@ -1,0 +1,863 @@
+{
+  "at": "2026-10-12T16:51:48.453Z",
+  "queried": 25,
+  "fees": [
+    {
+      "symbol": "XRPUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 0,
+      "account": {
+        "symbol": "XRPUSDT",
+        "makerBps": 0,
+        "takerBps": 0,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "USD1USDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 0,
+      "account": {
+        "symbol": "USD1USDT",
+        "makerBps": 0,
+        "takerBps": 0,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "USDCUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 0,
+      "account": {
+        "symbol": "USDCUSDT",
+        "makerBps": 0,
+        "takerBps": 0,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "BNBUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "BNBUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "SOLUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "SOLUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "DOGEUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "DOGEUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "TRXUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "TRXUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "LITUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "LITUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "ZECUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "ZECUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "NEARUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "NEARUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "XRPUSD1",
+      "listedMakerBps": 1,
+      "listedTakerBps": 1,
+      "account": {
+        "symbol": "XRPUSD1",
+        "makerBps": 0,
+        "takerBps": 0,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "XRPUSDC",
+      "listedMakerBps": 0,
+      "listedTakerBps": 0,
+      "account": {
+        "symbol": "XRPUSDC",
+        "makerBps": 0,
+        "takerBps": 0,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "SOLUSD1",
+      "listedMakerBps": 1,
+      "listedTakerBps": 1,
+      "account": {
+        "symbol": "SOLUSD1",
+        "makerBps": 0,
+        "takerBps": 0,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "BNBUSD1",
+      "listedMakerBps": 1,
+      "listedTakerBps": 1,
+      "account": {
+        "symbol": "BNBUSD1",
+        "makerBps": 0,
+        "takerBps": 0,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "BTCUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "BTCUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "ETHUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "ETHUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "ENAUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "ENAUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "PUMPUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "PUMPUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "WUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 8,
+      "account": {
+        "symbol": "WUSDT",
+        "makerBps": 0,
+        "takerBps": 8,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "STRKUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "STRKUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "LTCUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "LTCUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "GOLD(XAUT)USDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "GOLD(XAUT)USDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "ADAUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "ADAUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "ZROUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "ZROUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    },
+    {
+      "symbol": "ETHFIUSDT",
+      "listedMakerBps": 0,
+      "listedTakerBps": 5,
+      "account": {
+        "symbol": "ETHFIUSDT",
+        "makerBps": 0,
+        "takerBps": 5,
+        "rpiTakerBps": null
+      }
+    }
+  ],
+  "zeroTakerLegs": [
+    "XRPUSDT",
+    "USD1USDT",
+    "USDCUSDT",
+    "XRPUSD1",
+    "XRPUSDC",
+    "SOLUSD1",
+    "BNBUSD1"
+  ],
+  "cheapestRoutes": [
+    {
+      "wide": "USD1USDC",
+      "via": "USDT",
+      "wideSpreadBps": 1.0008507231145374,
+      "wideVolumeUsd": 65118.878415971994,
+      "legs": [
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 0.0999355608989288
+    },
+    {
+      "wide": "XRPUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 11.713030746706044,
+      "wideVolumeUsd": 303043.370551744,
+      "legs": [
+        {
+          "symbol": "XRPUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.7316894709884318
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 0.7816352797862138
+    },
+    {
+      "wide": "XRPUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 30.739954621971613,
+      "wideVolumeUsd": 203392.630284628,
+      "legs": [
+        {
+          "symbol": "XRPUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.7316894709884318
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 0.7816792230895787
+    },
+    {
+      "wide": "BTCUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 2.253212099214897,
+      "wideVolumeUsd": 2329147.1351196,
+      "legs": [
+        {
+          "symbol": "BTCUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.0006050630593278988
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 5.0505508718571095
+    },
+    {
+      "wide": "BTCUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 20.286057620149048,
+      "wideVolumeUsd": 198414.4282817,
+      "legs": [
+        {
+          "symbol": "BTCUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.0006050630593278988
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 5.0505948151604745
+    },
+    {
+      "wide": "GOLD(XAUT)USDC",
+      "via": "USDT",
+      "wideSpreadBps": 0.481116189561529,
+      "wideVolumeUsd": 136524.08694399998,
+      "legs": [
+        {
+          "symbol": "GOLD(XAUT)USDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.012014710811087636
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 5.06196051960887
+    },
+    {
+      "wide": "GOLD(XAUT)USD1",
+      "via": "USDT",
+      "wideSpreadBps": 11.290613176387552,
+      "wideVolumeUsd": 2148200.7274370003,
+      "legs": [
+        {
+          "symbol": "GOLD(XAUT)USDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.012014710811087636
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 5.062004462912235
+    },
+    {
+      "wide": "ETHUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 2.8583678719461303,
+      "wideVolumeUsd": 1114978.8880908,
+      "legs": [
+        {
+          "symbol": "ETHUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.019836192720946978
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 5.069782001518729
+    },
+    {
+      "wide": "ETHUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 30.753297051056425,
+      "wideVolumeUsd": 191941.1591806,
+      "legs": [
+        {
+          "symbol": "ETHUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.019836192720946978
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 5.069825944822094
+    },
+    {
+      "wide": "NEARUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 15.004306791763884,
+      "wideVolumeUsd": 172130.362535284,
+      "legs": [
+        {
+          "symbol": "NEARUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.0925095053514593
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 5.142455314149241
+    },
+    {
+      "wide": "NEARUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 39.60615931299945,
+      "wideVolumeUsd": 56024.845547388,
+      "legs": [
+        {
+          "symbol": "NEARUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.0925095053514593
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 5.142499257452606
+    },
+    {
+      "wide": "SOLUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 11.998707831463884,
+      "wideVolumeUsd": 299218.97786359995,
+      "legs": [
+        {
+          "symbol": "SOLUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.4612758891095122
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 5.511221697907294
+    },
+    {
+      "wide": "SOLUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 79.16781736168642,
+      "wideVolumeUsd": 189540.0350504,
+      "legs": [
+        {
+          "symbol": "SOLUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.4612758891095122
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 5.511265641210659
+    },
+    {
+      "wide": "DOGEUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 25.986298133711077,
+      "wideVolumeUsd": 81822.5685691724,
+      "legs": [
+        {
+          "symbol": "DOGEUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.5900053100483804
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 5.639951118846162
+    },
+    {
+      "wide": "DOGEUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 34.2283859545587,
+      "wideVolumeUsd": 189634.67370034382,
+      "legs": [
+        {
+          "symbol": "DOGEUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.5900053100483804
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 5.639995062149527
+    },
+    {
+      "wide": "ETHFIUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 31.545741324920844,
+      "wideVolumeUsd": 55471.735541956004,
+      "legs": [
+        {
+          "symbol": "ETHFIUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.7161784716750624
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 5.7661242804728445
+    },
+    {
+      "wide": "ETHFIUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 34.383954154728784,
+      "wideVolumeUsd": 55567.068834462,
+      "legs": [
+        {
+          "symbol": "ETHFIUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.7161784716750624
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 5.7661682237762095
+    },
+    {
+      "wide": "BNBUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 25.39111042446126,
+      "wideVolumeUsd": 55620.805664,
+      "legs": [
+        {
+          "symbol": "BNBUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.7381807200618303
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 5.788126528859612
+    },
+    {
+      "wide": "BNBUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 95.61645680425592,
+      "wideVolumeUsd": 189258.28589549998,
+      "legs": [
+        {
+          "symbol": "BNBUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.7381807200618303
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 5.788170472162977
+    },
+    {
+      "wide": "ADAUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 8.274720728174513,
+      "wideVolumeUsd": 54244.592257004,
+      "legs": [
+        {
+          "symbol": "ADAUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 2.066542674105993
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 7.116488482903774
+    },
+    {
+      "wide": "ADAUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 41.33939644481194,
+      "wideVolumeUsd": 54965.743682693006,
+      "legs": [
+        {
+          "symbol": "ADAUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 2.066542674105993
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 7.116532426207139
+    },
+    {
+      "wide": "LTCUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 41.44086707044916,
+      "wideVolumeUsd": 54108.6004204,
+      "legs": [
+        {
+          "symbol": "LTCUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 3.1867431485021624
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 8.236732900603311
+    },
+    {
+      "wide": "ENAUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 31.324480762684093,
+      "wideVolumeUsd": 95539.5564638648,
+      "legs": [
+        {
+          "symbol": "ENAUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 3.6279533807995388
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 8.677899189597321
+    },
+    {
+      "wide": "ENAUSD1",
+      "via": "USDT",
+      "wideSpreadBps": 37.647699181275826,
+      "wideVolumeUsd": 55479.9107751124,
+      "legs": [
+        {
+          "symbol": "ENAUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 3.6279533807995388
+        },
+        {
+          "symbol": "USD1USDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.049989752101146825
+        }
+      ],
+      "hedgeCostBps": 8.677943132900687
+    },
+    {
+      "wide": "LITUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 39.585322980248804,
+      "wideVolumeUsd": 57132.04684366399,
+      "legs": [
+        {
+          "symbol": "LITUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 4.424289348523521
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 9.474235157321303
+    },
+    {
+      "wide": "ZROUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 41.75744371822949,
+      "wideVolumeUsd": 67238.10671333199,
+      "legs": [
+        {
+          "symbol": "ZROUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 4.760285617137007
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 9.81023142593479
+    },
+    {
+      "wide": "ETHBTC",
+      "via": "USDT",
+      "wideSpreadBps": 9.168904315934327,
+      "wideVolumeUsd": 208875.38377836,
+      "legs": [
+        {
+          "symbol": "ETHUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.019836192720946978
+        },
+        {
+          "symbol": "BTCUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 0.0006050630593278988
+        }
+      ],
+      "hedgeCostBps": 10.020441255780277
+    },
+    {
+      "wide": "STRKUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 46.95604695604695,
+      "wideVolumeUsd": 93608.062691054,
+      "legs": [
+        {
+          "symbol": "STRKUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 5.452562704471258
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 10.50250851326904
+    },
+    {
+      "wide": "WUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 41.613248985939094,
+      "wideVolumeUsd": 66320.04926395364,
+      "legs": [
+        {
+          "symbol": "WUSDT",
+          "accountTakerBps": 8,
+          "halfSpreadBps": 5.038417936767796
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 13.088363745565578
+    },
+    {
+      "wide": "PUMPUSDC",
+      "via": "USDT",
+      "wideSpreadBps": 47.961630695443354,
+      "wideVolumeUsd": 57795.92959752072,
+      "legs": [
+        {
+          "symbol": "PUMPUSDT",
+          "accountTakerBps": 5,
+          "halfSpreadBps": 10.543467842422816
+        },
+        {
+          "symbol": "USDCUSDT",
+          "accountTakerBps": 0,
+          "halfSpreadBps": 0.04994580879778197
+        }
+      ],
+      "hedgeCostBps": 15.593413651220597
+    }
+  ],
+  "failures": []
+}

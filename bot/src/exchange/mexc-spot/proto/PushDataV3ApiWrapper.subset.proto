@@ -1,0 +1,31 @@
+// Derived from upstream/PushDataV3ApiWrapper.proto (see README.md for the pinned commit).
+//
+// Identical message name and field numbers, but the `body` oneof keeps only the
+// bodies this bot consumes. Frames carrying any other body (e.g. publicIncreaseDepths=302)
+// still decode: protobufjs skips unknown fields, leaving `body` unset.
+//
+// DO NOT renumber. Regenerate with: pnpm --filter @xrp/bot proto:gen
+
+syntax = "proto3";
+
+import "PublicAggreDepthsV3Api.proto";
+import "PublicAggreDealsV3Api.proto";
+import "PublicAggreBookTickerV3Api.proto";
+import "PrivateDealsV3Api.proto";
+
+message PushDataV3ApiWrapper {
+
+  string channel = 1;
+
+  oneof body {
+    PrivateDealsV3Api privateDeals = 306;
+    PublicAggreDepthsV3Api publicAggreDepths = 313;
+    PublicAggreDealsV3Api publicAggreDeals = 314;
+    PublicAggreBookTickerV3Api publicAggreBookTicker = 315;
+  }
+
+  optional string symbol = 3;
+  optional string symbolId = 4;
+  optional int64 createTime = 5;
+  optional int64 sendTime = 6;
+}
