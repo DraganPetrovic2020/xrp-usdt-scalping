@@ -25,3 +25,6 @@ bot/test/fixtures/mexc-recordings/*/frames.ndjson
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Archives (repo exports, copies of live run data from bot/data/)
+*.zip

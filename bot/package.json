@@ -20,7 +20,9 @@
     "service": "node --import tsx tools/bot-service.ts",
     "opportunity-screen": "tsx tools/opportunity-screen.ts",
     "lead-lag": "tsx tools/lead-lag.ts",
-    "cancel-speed": "tsx tools/cancel-speed.ts"
+    "cancel-speed": "tsx tools/cancel-speed.ts",
+    "record-market": "tsx tools/record-market.ts",
+    "backtest-v3": "tsx tools/backtest-v3.ts"
   },
   "dependencies": {
     "@xrp/shared": "workspace:*",

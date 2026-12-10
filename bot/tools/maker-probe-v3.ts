@@ -1860,7 +1860,7 @@ async function sampleServerOffset(fetchFn: typeof fetch): Promise<{ offsetMs: nu
 }
 const LISTEN_KEY_KEEPALIVE_MS = 30 * 60_000
 
-async function loadHedgeSpec(fetchFn: typeof fetch): Promise<HedgeSpec> {
+export async function loadHedgeSpec(fetchFn: typeof fetch): Promise<HedgeSpec> {
   const ex = await publicGet<{ symbols: Record<string, unknown>[] }>(fetchFn, `/api/v3/exchangeInfo?symbol=${HEDGE_SYMBOL}`)
   const s = ex.symbols[0]
   if (!s || s.status !== '1' || !((s.orderTypes as string[]) ?? []).includes('MARKET')) throw new Error(`${HEDGE_SYMBOL} not tradable with MARKET orders`)
